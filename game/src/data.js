@@ -88,4 +88,37 @@ export const PHASES = [
 ];
 
 export const DAY_SECONDS = 210;
-export const SAVE_KEY = 'emberwick-angler-v1';
+export const SAVE_KEY = 'emberwick-angler-v2';
+
+// v2 systems, patterned on the round-1 51-100 sample: named fishing spots,
+// a rival league, day contracts, a bait hotbar and a hot market species.
+export const SPOTS = [
+  { id: 'reed-shallows', name: 'Reed Shallows', depth: 0.25, rareBoost: 0.8, note: 'fast commons', hue: '#7fd08a' },
+  { id: 'lantern-pier', name: 'Lantern Pier', depth: 0.5, rareBoost: 1.0, note: 'lantern trout', hue: '#ffb84d' },
+  { id: 'river-mouth', name: 'River Mouth', depth: 0.55, rareBoost: 1.15, note: 'salmon run', hue: '#5fb6e8' },
+  { id: 'lantern-deep', name: 'Lantern Deep', depth: 0.85, rareBoost: 1.45, note: 'boss water', hue: '#c792ea' },
+  { id: 'shrine-pond', name: 'Shrine Pond', depth: 0.4, rareBoost: 1.25, note: 'glass koi', hue: '#7fe0d4' },
+  { id: 'moonpool', name: 'The Moonpool', depth: 0.95, rareBoost: 1.7, note: 'wickmother', hue: '#f2a7c3' },
+];
+
+export const BAITS = [
+  { id: 'worm', name: 'Worm', key: 'Q', power: 1.0, start: 18, cost: 4, note: 'honest' },
+  { id: 'grub', name: 'Glow Grub', key: 'W', power: 1.45, start: 10, cost: 12, note: 'rare odds' },
+  { id: 'spoon', name: 'Copper Spoon', key: 'E', power: 1.9, start: 6, cost: 26, note: 'predators' },
+  { id: 'roe', name: 'Ember Roe', key: 'R', power: 2.6, start: 3, cost: 60, note: 'boss bait' },
+];
+
+export const RIVALS = [
+  { name: 'Mabel', skill: 0.92, color: '#f2a7c3' },
+  { name: 'Priya', skill: 1.05, color: '#7fe0d4' },
+  { name: 'Old Tom', skill: 0.8, color: '#c9a86a' },
+  { name: 'Silas', skill: 1.18, color: '#c792ea' },
+  { name: 'the Twins', skill: 0.98, color: '#7fd08a' },
+];
+
+export const CONTRACTS = [
+  { id: 'c-catch', label: 'Land 10 fish before sleep', kind: 'catch', target: 10, reward: 120 },
+  { id: 'c-rare', label: 'Catch a ★★★+ fish', kind: 'rare', target: 2, reward: 150 },
+  { id: 'c-streak', label: 'Reach a ×5 streak', kind: 'streak', target: 5, reward: 180 },
+];
+

@@ -80,7 +80,7 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, dev
 
 const shots = [
   ['1-cover.jpg', 'cover'],
-  ['2-title.jpg', 'title'],
+  ['2-league.jpg', 'league'],
   ['3-shop.jpg', 'shop'],
   ['4-journal.jpg', 'journal'],
 ];
@@ -97,6 +97,7 @@ for (const [name, scene] of shots) {
   console.log(name, statSync(SHOT_DIR + name).size, 'bytes');
 }
 
+if (process.env.SHOTS_ONLY) { console.log('shots only OK'); ws.close(); chrome.kill(); server.kill(); process.exit(pageErrors.length ? 1 : 0); }
 // Play a real slice: title -> charge cast -> wait bite -> hook -> fight.
 // Up to 3 casts: a strong fish can legitimately snap a first line.
 await goto(`${BASE}/`);
@@ -134,6 +135,7 @@ for (let attempt = 0; attempt < 3 && afterFight.caught < 1; attempt++) {
   for (let i = 0; i < 240 && screen === 'fight'; i++) {
     const f = await evaluate('({t: __emberwick.fight.tension, lim: __emberwick.fight.limit, surge: __emberwick.fight.surge, dir: __emberwick.fight.dir, dist: __emberwick.fight.distance})');
     await tap(f.dir < 0 ? 'ArrowLeft' : 'ArrowRight', f.dir < 0 ? 'ArrowLeft' : 'ArrowRight');
+    if (f.surge > 0) await tap('KeyF', 'f');
     if (f.t < f.lim * 0.55 && f.surge <= 0) {
       await keyDown('Space', ' ');
       await sleep(220);
@@ -154,6 +156,14 @@ await sleep(250);
 const shopScreen = await evaluate('window.__emberwick.screen');
 await tap('KeyS', 's');
 await sleep(200);
+await tap('KeyL', 'l');
+await sleep(250);
+const leagueScreen = await evaluate('window.__emberwick.screen');
+await tap('KeyL', 'l');
+await sleep(200);
+await tap('Digit4', '4');
+await sleep(150);
+const spotAfter = await evaluate('window.__emberwick.spotId');
 await tap('KeyJ', 'j');
 await sleep(250);
 const journalScreen = await evaluate('window.__emberwick.screen');
@@ -162,11 +172,11 @@ await sleep(200);
 const finalScreen = await evaluate('window.__emberwick.screen');
 console.log(JSON.stringify({
   screenAfterStart, chargePower, hooked, fightSeen, afterFight,
-  shopScreen, journalScreen, finalScreen, pageErrors,
+  shopScreen, leagueScreen, spotAfter, journalScreen, finalScreen, pageErrors,
 }));
 
 const ok = screenAfterStart === 'idle' && chargePower > 0.4 && hooked && fightSeen
-  && afterFight.caught >= 1 && shopScreen === 'shop' && journalScreen === 'journal'
+  && afterFight.caught >= 1 && shopScreen === 'shop' && leagueScreen === 'league' && spotAfter === 'lantern-deep' && journalScreen === 'journal'
   && finalScreen === 'idle' && pageErrors.length === 0;
 console.log(ok ? 'playtest OK' : 'playtest FAILED');
 ws.close();

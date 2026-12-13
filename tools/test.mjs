@@ -3,13 +3,13 @@
 // lands fish, reckless play snaps), shop, quests, day banking, save shape.
 //   node tools/test.mjs
 
-import { PHASES, QUESTS, RARITIES, SHOP, SPECIES, WEATHERS } from '../game/src/data.js';
+import { BAITS, CONTRACTS, PHASES, QUESTS, RARITIES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from '../game/src/data.js';
 import {
-  biteDelay, buyTier, castDepth, castDistance, castQuality, createFight,
-  dayClock, endDay, freshDayStats, freshSave, gearPower, hookGrade, hookWindow,
-  journalCount, mulberry32, nextTier, phaseAt, questDone, questForDay,
-  questProgress, rarityRank, recordCatch, rollCatch, rollSpecies, sanitizeSave,
-  speciesWeight, stepFight, weatherForDay,
+  advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, contractProgress, createFight,
+  dayClock, depthLabel, endDay, freshDayStats, freshLeague, freshSave, gearPower, hookGrade, hookWindow,
+  journalCount, leaguePointsFor, leagueStandings, marketForDay, mulberry32, nextTier, phaseAt, questDone, questForDay,
+  questProgress, rarityRank, recordCatch, restockBait, rollCatch, rollSpecies, sanitizeSave, shoalState, spotById,
+  speciesWeight, stepFight, streakMultiplier, useBait, weatherForDay,
 } from '../game/src/logic.js';
 
 let checks = 0;
@@ -255,5 +255,56 @@ assert(weatherForDay(1, mulberry32(1)).id === 'clear', 'day 1 clear');
   assert(round.coins === dirty.coins && round.tiers.rod === 4, 'save round-trips');
 }
 
+
+// --- v2 systems ---
+assert(SPOTS.length === 6 && BAITS.length === 4 && RIVALS.length === 5 && CONTRACTS.length === 3, 'v2 tables 6/4/5/3');
+assert(spotById('moonpool').rareBoost > spotById('reed-shallows').rareBoost, 'deep spots boost rares');
+assert(depthLabel(0.2).includes('SHALLOW') && depthLabel(0.9).includes('DEEP'), 'depth labels');
+assert(streakMultiplier(0) === 1 && streakMultiplier(4) === 2 && streakMultiplier(99) === 3, 'streak multiplier caps');
+{
+  const save = freshSave();
+  assert(save.baits.worm === 18 && save.spotId === 'lantern-pier', 'fresh baits+spot');
+  const used = useBait(save, 'roe');
+  assert(used.ok && used.power === 2.6 && save.baits.roe === 2, 'bait consumed');
+  save.baits.roe = 0;
+  assert(useBait(save, 'roe').ok === false, 'empty bait bare hook');
+  save.coins = 1000;
+  assert(restockBait(save, 'roe', 5).ok && save.baits.roe === 5 && save.coins === 700, 'restock bait');
+  const dirty = sanitizeSave({ baits: { worm: 500, bogus: 9 }, leaguePts: 412, spotId: 'moonpool' });
+  assert(dirty.baits.worm === 99 && dirty.leaguePts === 412 && dirty.spotId === 'moonpool', 'v2 save sanitised');
+}
+{
+  const rivals = freshLeague(4);
+  assert(rivals.length === 5 && rivals.every((r) => r.pts > 0), 'rivals seeded');
+  const before = rivals.map((r) => r.pts);
+  advanceRivals(rivals, mulberry32(3), 500);
+  assert(rivals.every((r, i) => r.pts > before[i]), 'rivals advance');
+  const table = leagueStandings(9999, rivals);
+  assert(table[0].you && table[0].rank === 1 && table.length === 6, 'you can top league');
+  assert(leaguePointsFor(legendaries[0], 18.4, 2140) > leaguePointsFor(SPECIES[0], 0.5, 12), 'boss worth more league pts');
+}
+{
+  const stats = freshDayStats(); stats.caught = 10; stats.rarePlus = 2; stats.bestStreak = 5;
+  for (const c of CONTRACTS) assert(contractProgress(c, stats, 0) >= c.target, `contract ${c.id} completable`);
+  const m = marketForDay(4);
+  assert(m.mult === 1.86 && SPECIES.some((sp) => sp.id === m.speciesId), 'market species real');
+  assert(shoalState(10).active && !shoalState(200).active, 'shoal cycles');
+  const koi = legendaries[0];
+  const rareShare = (ctx) => { const rng = mulberry32(11); let n = 0; for (let i = 0; i < 20000; i++) if (rarityRank(rollSpecies(rng, ctx).rarity) >= 2) n++; return n / 20000; };
+  assert(rareShare({ phase: 'dusk', weather: 'ember', baitPower: 2, depth: 0.9, spotId: 'moonpool', shoal: true })
+    > rareShare({ phase: 'dusk', weather: 'ember', baitPower: 2, depth: 0.9, spotId: 'reed-shallows', shoal: false }) * 1.3,
+  'spot+shoal lifts rare share');
+  assert(speciesWeight(koi, { phase: 'dusk', depth: 1, spotId: 'lantern-deep' }) > speciesWeight(koi, { phase: 'dusk', depth: 1, spotId: 'reed-shallows' }), 'boss spot weight');
+}
+{
+  const f = createFight(legendaries[0], 16, 1.38, 24);
+  assert(f.boss && bossPhase(f) === 1, 'boss phase 1');
+  f.stamina = 0.5; assert(bossPhase(f) === 2, 'boss phase 2 enraged');
+  f.stamina = 0.2; assert(bossPhase(f) === 3, 'boss phase 3');
+  const mk = () => { const g = createFight(legendaries[0], 16, 1.38, 24); g.surge = 5; g.surgeTimer = 99; g.tension = 50; return g; };
+  const a = mk(), b = mk();
+  for (let i = 0; i < 60; i++) { stepFight(a, { reeling: true, lean: a.dir }, 1 / 60, mulberry32(i)); stepFight(b, { reeling: true, lean: b.dir, brace: true }, 1 / 60, mulberry32(i)); }
+  assert(b.tension < a.tension, `brace cuts surge tension (${a.tension.toFixed(1)} -> ${b.tension.toFixed(1)})`);
+}
 console.log(`emberwick logic tests: ${checks - failures}/${checks} passed`);
 process.exit(failures ? 1 : 0);

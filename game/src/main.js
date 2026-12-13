@@ -1,12 +1,12 @@
 // Emberwick Angler main: state machine, input (keyboard + mouse + touch),
 // day cycle, persistence, staged ?shot= scenes for screenshots.
 
-import { SAVE_KEY, SPECIES } from './data.js';
+import { BAITS, SAVE_KEY, SPECIES, SPOTS } from './data.js';
 import {
-  DAY_SECONDS, biteDelay, buyTier, castDepth, castDistance, castQuality,
-  clamp, createFight, endDay, freshDayStats, gearPower, hookGrade, hookWindow,
-  mulberry32, phaseAt, questDone, questForDay, recordCatch, rollCatch,
-  rollSpecies, sanitizeSave, stepFight, weatherForDay,
+  DAY_SECONDS, advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality,
+  clamp, contractProgress, contractsForDay, createFight, endDay, freshDayStats, freshLeague, gearPower, hookGrade, hookWindow,
+  leaguePointsFor, leagueStandings, marketForDay, mulberry32, phaseAt, questDone, questForDay, recordCatch, restockBait, rollCatch,
+  rollSpecies, sanitizeSave, shoalState, spotById, stepFight, streakMultiplier, useBait, weatherForDay,
 } from './logic.js';
 import { draw, H, W } from './render.js';
 import { setMuted, sfx } from './audio.js';
@@ -61,8 +61,20 @@ const G = {
   lastDay: null,
   returnScreen: 'idle',
   reelClick: 0,
+  spotId: 'lantern-pier',
+  baitId: 'worm',
+  baitPower: 1,
+  streak: 0,
+  rivals: freshLeague(1),
+  market: marketForDay(1),
+  contracts: contractsForDay(),
+  shoal: shoalState(0),
+  brace: false,
 };
 G.quest = questForDay(G.save.day);
+G.spotId = G.save.spotId || 'lantern-pier';
+G.rivals = freshLeague(G.save.day);
+G.market = marketForDay(G.save.day);
 G.weather = weatherForDay(G.save.day, mulberry32(G.save.day * 7919));
 setMuted(G.save.muted);
 window.__emberwick = G;
@@ -92,6 +104,9 @@ function startDay() {
   G.dayT = 0.04;
   G.weather = weatherForDay(G.save.day, mulberry32(G.save.day * 7919 + 13));
   G.quest = questForDay(G.save.day);
+G.spotId = G.save.spotId || 'lantern-pier';
+G.rivals = freshLeague(G.save.day);
+G.market = marketForDay(G.save.day);
   G.screen = 'idle';
   G.power = 0;
   G.bobber.active = false;
@@ -124,7 +139,10 @@ function releaseCast() {
   if (G.screen !== 'charging') return;
   const quality = castQuality(G.power);
   const distance = castDistance(G.power, gearPower(G.save, 'rod'));
-  const depth = castDepth(G.power);
+  const used = useBait(G.save, G.baitId);
+  G.baitPower = Math.min(4.2, gearPower(G.save, 'bait') * used.power);
+  if (!used.ok) say(`${used.bait.name} empty — bare hook! Restock in shop [S]`, 2.2);
+  const depth = clamp(castDepth(G.power) * 0.72 + spotById(G.spotId).depth * 0.38, 0, 1);
   const toX = 430 + depth * 470;
   const toY = 500 + depth * 46;
   G.cast = {
@@ -144,9 +162,9 @@ function landBobber() {
   sfx.plip();
   G.pendingSpecies = rollSpecies(rng, {
     phase: G.phase.id, weather: G.weather.id,
-    baitPower: gearPower(G.save, 'bait'), depth: c.depth,
+    baitPower: G.baitPower, depth: c.depth, spotId: G.spotId, shoal: G.shoal.active,
   });
-  G.waitTimer = biteDelay(rng, c.quality, gearPower(G.save, 'bait'));
+  G.waitTimer = biteDelay(rng, c.quality, G.baitPower) * (G.shoal.active ? 0.55 : 1);
   G.nibbleTimer = 0.9 + rng() * 1.4;
   G.screen = 'waiting';
 }
@@ -180,14 +198,30 @@ function hookFish() {
 
 function landFish() {
   const sp = G.fishOn;
-  const caught = { kg: G.fightKg, value: G.fightValue };
+  G.streak += 1;
+  G.dayStats.bestStreak = Math.max(G.dayStats.bestStreak || 0, G.streak);
+  const marketMult = G.market.speciesId === sp.id ? G.market.mult : 1;
+  const finalValue = Math.round(G.fightValue * streakMultiplier(G.streak) * marketMult);
+  const caught = { kg: G.fightKg, value: finalValue };
+  const pts = leaguePointsFor(sp, caught.kg, finalValue);
+  G.save.leaguePts += pts;
+  advanceRivals(G.rivals, rng, finalValue);
+  G.lastLeaguePts = pts;
   const { isNew } = recordCatch(G.save, G.dayStats, sp, caught);
-  G.caughtCard = { sp, kg: caught.kg, value: caught.value, isNew, grade: 'LANDED!' };
+  G.caughtCard = { sp, kg: caught.kg, value: caught.value, isNew, grade: `LANDED!  streak ×${G.streak}  •  +${pts} league pts` };
   G.screen = 'caught';
   G.bobber.active = false;
   splash(430, 520, 46, 'rgba(255,215,107,0.95)');
   sfx.coin();
   if (sp.rarity === 'legendary' || sp.rarity === 'epic') sfx.legendary();
+  for (const c of G.contracts) {
+    if (!G.dayStats.contractsPaid.includes(c.id) && contractProgress(c, G.dayStats, G.streak) >= c.target) {
+      G.dayStats.contractsPaid.push(c.id);
+      G.save.coins += c.reward;
+      say(`★ CONTRACT DONE +${c.reward}c — ${c.label} ★`, 3);
+      sfx.quest();
+    }
+  }
   if (!G.dayStats.questPaid && questDone(G.quest, G.dayStats)) {
     G.dayStats.questPaid = true;
     G.save.coins += G.quest.reward;
@@ -198,6 +232,7 @@ function landFish() {
 }
 
 function loseFish(reason) {
+  if (reason !== 'reel-in') G.streak = 0;
   G.screen = 'idle';
   G.fishOn = null;
   G.fight = null;
@@ -255,8 +290,18 @@ window.addEventListener('keydown', (e) => {
     else pressAction();
   } else if (k === 's') toggleOverlay('shop');
   else if (k === 'j') toggleOverlay('journal');
+  else if (k === 'l' || k === 't') toggleOverlay('league');
+  else if (k === 'f') { G.brace = true; }
+  else if (['q', 'w', 'e', 'r'].includes(k) && G.screen !== 'shop') {
+    const bait = BAITS.find((b) => b.key.toLowerCase() === k);
+    if (bait) { G.baitId = bait.id; say(`Bait: ${bait.name} ×${G.save.baits[bait.id]} (${bait.note})`, 1.6); sfx.ui(); }
+  } else if (['1','2','3','4','5','6'].includes(k) && ['idle','title'].includes(G.screen)) {
+    const spot = SPOTS[Number(k) - 1];
+    G.spotId = spot.id; G.save.spotId = spot.id; persist();
+    say(`Spot ${k}: ${spot.name} — ${spot.note}`, 1.8); sfx.ui();
+  }
   else if (k === 'p' || k === 'escape') {
-    if (G.screen === 'shop' || G.screen === 'journal') toggleOverlay(G.screen);
+    if (['shop','journal','league'].includes(G.screen)) toggleOverlay(G.screen);
     else if (G.screen === 'paused') G.screen = G.returnScreen;
     else if (['idle', 'waiting', 'fight'].includes(G.screen)) { G.returnScreen = G.screen; G.screen = 'paused'; }
   } else if (k === 'm') {
@@ -264,16 +309,22 @@ window.addEventListener('keydown', (e) => {
     setMuted(G.save.muted);
     say(G.save.muted ? 'Sound off' : 'Sound on', 1.2);
     persist();
-  } else if (k === 'r' && (G.screen === 'waiting' || G.screen === 'bite')) {
+  } else if (k === 'x' && (G.screen === 'waiting' || G.screen === 'bite')) {
     loseFish('reel-in');
     say('Reeled in. Cast again.', 1.6);
   } else if (G.screen === 'shop' && ['1', '2', '3'].includes(k)) {
     buy(['rod', 'line', 'bait'][Number(k) - 1]);
+  } else if (G.screen === 'shop' && ['4','5','6','7'].includes(k)) {
+    const bait = BAITS[Number(k) - 4];
+    const res = restockBait(G.save, bait.id, 5);
+    say(res.ok ? `+5 ${bait.name} (now ×${G.save.baits[bait.id]})` : 'Not enough coins for bait.', 2);
+    if (res.ok) { sfx.buy(); persist(); }
   }
 });
 window.addEventListener('keyup', (e) => {
   const k = e.key.toLowerCase();
   keys.delete(k);
+  if (k === 'f') G.brace = false;
   if (k === ' ') releaseAction();
 });
 
@@ -294,6 +345,11 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     return;
   }
+  if (['idle','title'].includes(G.screen) && p.y >= 82 && p.y <= 116 && p.x >= 14 && p.x < 986) {
+    const idx = Math.min(5, Math.floor((p.x - 14) / 162));
+    G.spotId = SPOTS[idx].id; G.save.spotId = G.spotId; persist();
+    say(`Spot ${idx + 1}: ${SPOTS[idx].name} — ${SPOTS[idx].note}`, 1.8); sfx.ui(); return;
+  }
   if (p.x > 640) G.lean = 1; else if (G.screen === 'fight' && p.x < 300) G.lean = -1;
   pressAction();
 });
@@ -301,6 +357,7 @@ window.addEventListener('pointerup', () => releaseAction());
 
 function update(dt) {
   G.t += dt;
+  G.shoal = shoalState(G.t);
   // lean from keys
   if (keys.has('arrowleft') || keys.has('a')) G.lean = -1;
   else if (keys.has('arrowright') || keys.has('d')) G.lean = 1;
@@ -351,7 +408,7 @@ function update(dt) {
     if (G.biteTimer <= 0) loseFish('missed');
   } else if (G.screen === 'fight' && G.fight) {
     if (keys.has(' ')) G.reeling = true;
-    const event = stepFight(G.fight, { reeling: G.reeling, lean: G.lean }, dt, rng);
+    const event = stepFight(G.fight, { reeling: G.reeling, lean: G.lean, brace: G.brace || keys.has('f') }, dt, rng);
     if (G.reeling) {
       G.reelClick -= dt;
       if (G.reelClick <= 0) { G.reelClick = 0.09; sfx.reel(); }
@@ -390,6 +447,21 @@ function stageShot(name) {
   G.save.totalCaught = 63;
   G.dayStats.worth = 1240;
   G.message = '';
+  G.spotId = 'lantern-deep';
+  G.baitId = 'roe';
+  G.save.baits = { worm: 18, grub: 10, spoon: 6, roe: 3 };
+  G.streak = 4;
+  G.dayStats.bestStreak = 5;
+  G.shoal = { active: true, left: 74 };
+  G.market = { speciesId: 'phoenix-trout', name: 'Phoenix Trout', mult: 1.86 };
+  G.save.leaguePts = 412;
+  G.rivals = [
+    { name: 'Mabel', pts: 388, color: '#f2a7c3', skill: 0.92 },
+    { name: 'Priya', pts: 356, color: '#7fe0d4', skill: 1.05 },
+    { name: 'Old Tom', pts: 301, color: '#c9a86a', skill: 0.8 },
+    { name: 'Silas', pts: 377, color: '#c792ea', skill: 1.18 },
+    { name: 'the Twins', pts: 244, color: '#7fd08a', skill: 0.98 },
+  ];
   if (name === 'cover') {
     G.screen = 'fight';
     G.fishOn = sp('old-emberwick');
@@ -398,11 +470,14 @@ function stageShot(name) {
     G.fight = createFight(G.fishOn, 18.4, gearPower(G.save, 'line'), 24);
     G.fight.distance = 17;
     G.fight.tension = 96;
-    G.fight.stamina = 0.42;
+    G.fight.stamina = 0.52; // boss phase 2
     G.fight.surge = 0.8;
     G.reeling = true;
     G.lean = 1;
     G.t = 4.62; // leap apex
+  } else if (name === 'league') {
+    G.screen = 'league';
+    G.t = 1.6;
   } else if (name === 'title') {
     G.screen = 'title';
     G.save.board = [

@@ -1,7 +1,7 @@
 // Emberwick Angler pure logic: RNG, species rolls, cast/bite/tension fight,
 // shop, quests, day cycle, leaderboard, save shape. No DOM, fully testable.
 
-import { DAY_SECONDS, PHASES, QUESTS, RARITIES, SHOP, SPECIES, WEATHERS } from './data.js';
+import { BAITS, CONTRACTS, DAY_SECONDS, PHASES, QUESTS, RARITIES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from './data.js';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -35,6 +35,9 @@ export function speciesWeight(sp, ctx = {}) {
   if (rarityRank(sp.rarity) >= 3) w *= 1 + (bait - 1) * 0.5;
   const depth = ctx.depth ?? 0.5; // 0 shallow .. 1 far cast
   if (rarityRank(sp.rarity) >= 1) w *= 0.55 + depth * 1.1;
+  const spot = SPOTS.find((x) => x.id === ctx.spotId);
+  if (spot && rarityRank(sp.rarity) >= 2) w *= spot.rareBoost;
+  if (ctx.shoal && rarityRank(sp.rarity) >= 1) w *= 2.1; // migrating shoal rush
   return w;
 }
 
@@ -93,8 +96,13 @@ export function hookGrade(reaction, sp) {
 // state: { tension 0..limit, distance m, stamina 0..1, surge timer, dir -1..1 }
 // input: { reeling bool, lean -1..1 }
 // Returns events: 'snap' | 'landed' | 'escaped' | null
+export function bossPhase(f) {
+  if (!f || !f.boss) return 0;
+  return f.stamina > 0.66 ? 1 : f.stamina > 0.33 ? 2 : 3;
+}
 export function createFight(sp, kg, linePower, distance) {
   return {
+    boss: sp.rarity === 'legendary' || sp.rarity === 'epic',
     speciesId: sp.id,
     strength: sp.strength * (0.75 + (kg / sp.kg[1]) * 0.55),
     tension: 18,
@@ -126,7 +134,10 @@ export function stepFight(f, input, dt, rng) {
   const surging = f.surge > 0;
   if (surging) f.surge -= dt;
   const leanMatch = input.lean === f.dir ? 0.72 : input.lean === -f.dir ? 1.35 : 1;
-  const fishPull = f.strength * (surging ? 20 : 7) * leanMatch * (0.45 + f.stamina * 0.75);
+  const phase = bossPhase(f);
+  const enrage = phase === 2 ? 1.3 : phase === 3 ? 1.55 : 1;
+  const brace = input.brace && surging ? 0.42 : 1; // F: brace the surge
+  const fishPull = f.strength * (surging ? 20 : 7) * leanMatch * enrage * brace * (0.45 + f.stamina * 0.75);
   if (input.reeling) {
     f.tension += (10 + fishPull) * dt;
     const gainRate = Math.max(0.25, (3.0 - f.strength * 0.55) * (surging ? 0.25 : 1));
@@ -176,6 +187,9 @@ export function freshSave() {
     bestDayWorth: 0,
     totalCaught: 0,
     board: [], // { day, worth, caught }
+    baits: Object.fromEntries(BAITS.map((b) => [b.id, b.start])),
+    leaguePts: 0,
+    spotId: 'lantern-pier',
     muted: false,
   };
 }
@@ -204,6 +218,11 @@ export function sanitizeSave(raw) {
     s.board = raw.board.filter((b) => b && Number.isFinite(b.worth)).slice(0, 8)
       .map((b) => ({ day: Math.floor(b.day) || 1, worth: Math.floor(b.worth), caught: Math.floor(b.caught) || 0 }));
   }
+  if (raw.baits && typeof raw.baits === 'object') {
+    for (const b of BAITS) if (Number.isFinite(raw.baits[b.id])) s.baits[b.id] = clamp(Math.floor(raw.baits[b.id]), 0, 99);
+  }
+  if (Number.isFinite(raw.leaguePts)) s.leaguePts = Math.max(0, Math.floor(raw.leaguePts));
+  if (SPOTS.some((x) => x.id === raw.spotId)) s.spotId = raw.spotId;
   s.muted = Boolean(raw.muted);
   return s;
 }
@@ -266,7 +285,7 @@ export function recordCatch(save, dayStats, sp, caught) {
 export function freshDayStats() {
   return {
     caught: 0, worth: 0, rarePlus: 0, epicPlus: 0, legendary: 0,
-    biggestKg: 0, speciesToday: new Set(), log: [], questPaid: false,
+    biggestKg: 0, speciesToday: new Set(), log: [], questPaid: false, bestStreak: 0, contractsPaid: [],
   };
 }
 
@@ -284,4 +303,58 @@ export function journalCount(save) {
   return SPECIES.filter((sp) => (save.journal[sp.id]?.count || 0) > 0).length;
 }
 
+
+// ---- v2: spots, streak, league, contracts, market, shoal ----
+export function spotById(id) { return SPOTS.find((x) => x.id === id) || SPOTS[1]; }
+export function depthLabel(depth) { return depth < 0.38 ? 'SHALLOW 1m' : depth < 0.72 ? 'MID 4m' : 'DEEP 9m'; }
+export function streakMultiplier(streak) { return 1 + 0.25 * Math.min(Math.max(streak, 0), 8); }
+export function leaguePointsFor(sp, kg, value) {
+  return Math.round(value / 10 + rarityRank(sp.rarity) * 14 + kg * 2);
+}
+export function freshLeague(day = 1) {
+  const rng = mulberry32(day * 104729 + 17);
+  return RIVALS.map((r) => ({ name: r.name, color: r.color, skill: r.skill, pts: Math.round(140 + rng() * 260 * r.skill) }));
+}
+export function leagueStandings(youPts, rivals) {
+  const rows = [{ name: 'You', pts: youPts, you: true }, ...rivals.map((r) => ({ name: r.name, pts: r.pts, color: r.color }))];
+  rows.sort((a, b) => b.pts - a.pts);
+  return rows.map((r, i) => ({ ...r, rank: i + 1 }));
+}
+export function advanceRivals(rivals, rng, landedValue = 0) {
+  for (const r of rivals) r.pts += Math.round((4 + rng() * 22) * r.skill + landedValue / 90);
+  return rivals;
+}
+export function contractsForDay() { return CONTRACTS; }
+export function contractProgress(c, dayStats, streak = 0) {
+  if (c.kind === 'catch') return dayStats.caught;
+  if (c.kind === 'rare') return dayStats.rarePlus;
+  if (c.kind === 'streak') return Math.max(dayStats.bestStreak || 0, streak);
+  return 0;
+}
+export function marketForDay(day) {
+  const rng = mulberry32(day * 31337 + 5);
+  const pool = SPECIES.filter((sp) => rarityRank(sp.rarity) >= 1 && rarityRank(sp.rarity) <= 3);
+  const sp = pool[Math.floor(rng() * pool.length) % pool.length];
+  return { speciesId: sp.id, name: sp.name, mult: 1.86 };
+}
+export function shoalState(t) {
+  const cycle = 240, activeFor = 74;
+  const inCycle = ((t % cycle) + cycle) % cycle;
+  return inCycle < activeFor
+    ? { active: true, left: Math.ceil(activeFor - inCycle) }
+    : { active: false, left: Math.ceil(cycle - inCycle) };
+}
+export function useBait(save, baitId) {
+  const bait = BAITS.find((b) => b.id === baitId) || BAITS[0];
+  if ((save.baits[bait.id] || 0) <= 0) return { ok: false, bait, power: 1 };
+  save.baits[bait.id] -= 1;
+  return { ok: true, bait, power: bait.power };
+}
+export function restockBait(save, baitId, n = 5) {
+  const bait = BAITS.find((b) => b.id === baitId);
+  if (!bait || save.coins < bait.cost * n) return { ok: false };
+  save.coins -= bait.cost * n;
+  save.baits[bait.id] = Math.min(99, (save.baits[bait.id] || 0) + n);
+  return { ok: true, bait };
+}
 export { DAY_SECONDS };

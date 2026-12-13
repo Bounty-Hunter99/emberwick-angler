@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-fishing-game-20261213-1200/Bounty-Hunter99/emberwick-angler/rank.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
 [![reward](https://make.fun/badge/best-fishing-game-20261213-1200/Bounty-Hunter99/emberwick-angler/reward.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
 
-**Emberwick Angler — the lantern lake.** Hold to charge the cast, release in
+**Emberwick Angler v2 — Rival League at the lantern lake.** 6 named spots (Reed Shallows to The Moonpool), a 5-rival league table you climb with every catch, 3 day contracts, a 4-bait hotbar (Q/W/E/R), migrating shoal rushes, a hot market species at ×1.86, catch streaks that multiply payouts, and 3-phase boss fights you brace with F. Hold to charge the cast, release in
 the PERFECT zone, watch the bobber through the nibbles and hook the big dip.
 Then the fight: hold to reel, release when the line tension runs red, and lean
 against each surge or the line snaps. 24 species from Pond Perch to the
@@ -34,7 +34,8 @@ node tools/playtest.mjs  # headless Chrome playtest + screenshot capture
 ```
 
 Controls: hold/release Space or mouse to cast, Space/click to hook and reel,
-←/→ or A/D to lean, S shop, J journal, P pause, M mute, R reel in early.
+←/→ or A/D to lean, F brace a surge, 1-6 fishing spots, Q/W/E/R bait,
+L rival league, S shop (4-7 restock bait), J journal, P pause, M mute, X reel in early.
 
 ---
 
