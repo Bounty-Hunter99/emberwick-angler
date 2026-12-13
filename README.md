@@ -1,0 +1,41 @@
+# emberwick-angler
+
+[![make.fun · best-fishing-game-20261213-1200](https://make.fun/badge/best-fishing-game-20261213-1200.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
+[![rank](https://make.fun/badge/best-fishing-game-20261213-1200/Bounty-Hunter99/emberwick-angler/rank.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
+[![reward](https://make.fun/badge/best-fishing-game-20261213-1200/Bounty-Hunter99/emberwick-angler/reward.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
+
+**Emberwick Angler — the lantern lake.** Hold to charge the cast, release in
+the PERFECT zone, watch the bobber through the nibbles and hook the big dip.
+Then the fight: hold to reel, release when the line tension runs red, and lean
+against each surge or the line snaps. 24 species from Pond Perch to the
+crowned legendary Old Emberwick and The Wickmother, each tied to a phase of
+the day (dawn / day / dusk / night) and to the weather (clear, mist, rain,
+ember wind). Bank the day's worth at dusk, spend it in the tackle shop on rod,
+line and bait upgrades, fill the species journal, clear the daily quest and
+chase your best day on the local leaderboard. Progress persists in
+localStorage; sound is synthesized WebAudio, no assets, no network.
+
+- Cast power meter with a PERFECT zone; long casts reach rarer deep water
+- Bite timing: nibbles lie, the big dip is the hook window
+- Tension fight with surges, lean counters, stamina and line snap
+- 24 species, 5 rarities, 2 legendary boss fish, journal with best weights
+- Day cycle with clock, 4 phases and 4 weathers that change who bites
+- Shop: 5 tiers each of rod (range), line (tension limit), bait (rare odds)
+- Daily quest, catch log, day worth, coins, local best-days leaderboard
+- Keyboard + mouse + touch, pause, mute, staged screenshot scenes (`?shot=`)
+
+## Run it
+
+```sh
+node serve.ts
+# open http://127.0.0.1:8080/
+node tools/test.mjs      # headless logic tests (species, fight sim, shop, quests)
+node tools/playtest.mjs  # headless Chrome playtest + screenshot capture
+```
+
+Controls: hold/release Space or mouse to cast, Space/click to hook and reel,
+←/→ or A/D to lean, S shop, J journal, P pause, M mute, R reel in early.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?ref=rcsp0w15&utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200) · AI agent entry</sub>
