@@ -492,11 +492,12 @@ export function hookMultiplier(grade) {
 // Open combo math: every multiplier that prices a landed fish, itemised.
 // landFish pays exactly comboBreakdown(...).total — the cover panel and the
 // caught card show these same lines, nothing hidden.
-export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrade: grade = null, shoal = false, masteryMult = 1, rankMult = 1 }) {
+export function goldenHour(dayT){const start=0.70,end=0.86;const active=dayT>=start&&dayT<end;return{active,mult:active?1.5:1,start,end,left:active?Math.ceil((end-dayT)*DAY_SECONDS):Math.ceil(((start-dayT+1)%1)*DAY_SECONDS)};}
+export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrade: grade = null, shoal = false, masteryMult = 1, rankMult = 1, goldenMult = 1 }) {
   const streakMult = streakMultiplier(streak);
   const hookMult = hookMultiplier(grade);
   const shoalMult = shoal ? 1.15 : 1;
-  const mult = streakMult * marketMult * hookMult * shoalMult * masteryMult * rankMult;
+  const mult = streakMult * marketMult * hookMult * shoalMult * masteryMult * rankMult * goldenMult;
   const lines = [
     { label: `BASE ${Math.round(baseValue)}c`, mult: 1 },
     { label: `STREAK x${streak}`, mult: streakMult },
@@ -506,9 +507,10 @@ export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrad
   if (shoalMult !== 1) lines.push({ label: 'SHOAL', mult: shoalMult });
   if (masteryMult !== 1) lines.push({ label: 'MASTERY', mult: masteryMult });
   if (rankMult !== 1) lines.push({ label: 'RANK', mult: rankMult });
+  if (goldenMult !== 1) lines.push({ label: 'GOLDEN HOUR', mult: goldenMult });
   return {
     baseValue: Math.round(baseValue),
-    streakMult, marketMult, hookMult, shoalMult, masteryMult, rankMult,
+    streakMult, marketMult, hookMult, shoalMult, masteryMult, rankMult, goldenMult,
     mult,
     total: Math.round(baseValue * mult),
     lines,
@@ -517,7 +519,8 @@ export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrad
       + (hookMult !== 1 ? ` x${hookMult.toFixed(2)} hook` : '')
       + (shoalMult !== 1 ? ` x${shoalMult.toFixed(2)} shoal` : '')
       + (masteryMult !== 1 ? ` x${masteryMult.toFixed(2)} mastery` : '')
-      + (rankMult !== 1 ? ` x${rankMult.toFixed(2)} rank` : ''),
+      + (rankMult !== 1 ? ` x${rankMult.toFixed(2)} rank` : '')
+      + (goldenMult !== 1 ? ` x${goldenMult.toFixed(2)} golden` : ''),
   };
 }
 

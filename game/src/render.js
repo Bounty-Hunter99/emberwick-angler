@@ -8,7 +8,7 @@
 // Canvas 1280x800, no HUD text under 13px.
 
 import { BAITS, MASTERY_NODES, RANKS, RARITIES, RECIPES, SHOP, SPECIES, SPOTS } from './data.js';
-import { anglerRank, bossPhase, canCraft, clamp, contractProgress, dayClock, derbyStandings, journalCount, leagueStandings, masteryState, moonPhase, poolOdds, questProgress, rarityOf, spotById, tideAt, trophyWall, weatherForecast } from './logic.js';
+import { anglerRank, bossPhase, canCraft, clamp, contractProgress, dayClock, derbyStandings, goldenHour, journalCount, leagueStandings, masteryState, moonPhase, poolOdds, questProgress, rarityOf, spotById, tideAt, trophyWall, weatherForecast } from './logic.js';
 
 export const W = 1280;
 export const H = 800;
@@ -1280,15 +1280,15 @@ function drawParticles(ctx, G) {
 function drawSpotChip(ctx, G) {
   const spot = spotById(G.spotId);
   const idx = SPOTS.findIndex((s) => s.id === G.spotId);
-  panel(ctx, 14, 88, 272, 88);
+  panel(ctx, 14, 88, 272, 150);
   text(ctx, `${idx + 1} · ${spot.name}`, 32, 112, 19, '#ffd76b');
   text(ctx, `${spot.note} · keys 1-6 spots`, 32, 136, 14.5, '#b9c2d8');
   const shoal = G.shoal || { active: false, left: 0 };
-  if (shoal.active) {
-    text(ctx, `≈ SHOAL RUSH ${shoal.left}s · rarer fish!`, 32, 160, 15, '#7fe0d4');
-  } else {
-    text(ctx, `streak ×${G.streak || 0} · G sonar ping`, 32, 160, 14.5, '#9fb4cc');
-  }
+  const gh = goldenHour(G.dayT);
+  const odds = poolOdds({ phase: G.phase.id, weather: G.weather.id, baitPower: 2, depth: spot.depth, spotId: G.spotId, shoal: shoal.active, tideMult: tideAt(G.save.day, G.dayT).rareMult, moonMult: moonPhase(G.save.day).epicMult });
+  text(ctx, gh.active ? `★ GOLDEN HOUR x1.50 · ${gh.left}s left` : `golden hour in ${gh.left}s · x1.50`, 32, 160, 15, gh.active ? '#ffd76b' : '#9fb4cc');
+  text(ctx, `NEXT CAST rare+ ${odds.rarePlusPct.toFixed(0)}% · legend ${odds.legendaryPct.toFixed(1)}%`, 32, 186, 14.5, '#7fe0d4');
+  text(ctx, shoal.active ? `≈ SHOAL RUSH ${shoal.left}s · rarer fish!` : `top: ${odds.top[0].species.name} ${odds.top[0].pct.toFixed(0)}% · streak x${G.streak || 0}`, 32, 212, 14.5, '#b9c2d8');
 }
 
 // SONAR scene layer: quiet ping rings from the dock buoy + blip shadows at

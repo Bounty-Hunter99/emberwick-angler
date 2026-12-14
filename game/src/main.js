@@ -4,7 +4,7 @@
 import { BAITS, RECIPES, SAVE_KEY, SPECIES, SPOTS } from './data.js';
 import {
   DAY_SECONDS, advanceRivals, anglerRank, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, comboBreakdown,
-  clamp, contractProgress, contractsForDay, craftBait, createFight, derbyStandings, endDay, freshDayStats, freshLeague, gearPower, hookGrade, hookWindow,
+  clamp, contractProgress, contractsForDay, craftBait, createFight, derbyStandings, endDay, freshDayStats, freshLeague, gearPower, goldenHour, hookGrade, hookWindow,
   leaguePointsFor, leagueStandings, marketForDay, masteryState, masteryXpFor, moonPhase, mulberry32, phaseAt, questDone, questForDay, recordCatch, restockBait, rollCatch,
   rollSpecies, sanitizeSave, shoalState, sonarMatch, sonarSweep, spotById, stepFight, tideAt, useBait, weatherAt, weatherForecast,
 } from './logic.js';
@@ -245,6 +245,7 @@ function landFish() {
     hookGrade: G.hookGrade, shoal: G.shoal.active,
     masteryMult: masteryState(G.save.masteryXp || 0).masteryMult,
     rankMult: anglerRank(G.save.leaguePts || 0).rankMult,
+    goldenMult: goldenHour(G.dayT).mult,
   });
   const xpGain = masteryXpFor(sp);
   const beforeNodes = masteryState(G.save.masteryXp || 0).level;

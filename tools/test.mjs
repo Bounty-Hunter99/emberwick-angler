@@ -5,7 +5,7 @@
 
 import { BAITS, CONTRACTS, MASTERY_NODES, PHASES, QUESTS, RANKS, RARITIES, RECIPES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from '../game/src/data.js';
 import {
-  advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, comboBreakdown, contractProgress, createFight,
+  advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, comboBreakdown, contractProgress, createFight, goldenHour,
   dayClock, depthLabel, endDay, freshDayStats, freshLeague, freshSave, gearPower, hookGrade, hookWindow,
   frontSchedule, hookMultiplier, journalCount, leaguePointsFor, leagueStandings, marketForDay, mulberry32, nextTier, phaseAt, poolOdds, questDone, questForDay,
   questProgress, rarityRank, recordCatch, restockBait, rollCatch, rollSpecies, sanitizeSave, shoalState, spotById, trophyGrade, trophyWall,
@@ -437,6 +437,10 @@ assert(streakMultiplier(0) === 1 && streakMultiplier(4) === 2 && streakMultiplie
   const sv = sanitizeSave({ masteryXp: 260, derbyWins: 2, leaguePts: 412 });
   assert(sv.masteryXp === 260 && sv.derbyWins === 2 && sv.leaguePts === 412, 'v4 save fields sanitize');
 }
+assert(goldenHour(0.76).active && goldenHour(0.76).mult===1.5,'golden hour active dusk');
+assert(!goldenHour(0.5).active && goldenHour(0.5).mult===1,'golden hour off midday');
+assert(comboBreakdown({baseValue:1000,streak:0,goldenMult:1.5}).total===1500,'golden payout exact');
+console.log(`emberwick v6 systems: golden hour + next-cast odds covered`);
 console.log(`emberwick v4 systems: tide/moon/sonar/bait-lab/rank/derby/mastery covered`);
 
 console.log(`emberwick v3 systems: front/forecast/fishdex/trophy/combo covered`);
