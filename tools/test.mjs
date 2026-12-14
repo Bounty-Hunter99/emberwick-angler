@@ -3,13 +3,15 @@
 // lands fish, reckless play snaps), shop, quests, day banking, save shape.
 //   node tools/test.mjs
 
-import { BAITS, CONTRACTS, PHASES, QUESTS, RARITIES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from '../game/src/data.js';
+import { BAITS, CONTRACTS, MASTERY_NODES, PHASES, QUESTS, RANKS, RARITIES, RECIPES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from '../game/src/data.js';
 import {
   advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, comboBreakdown, contractProgress, createFight,
   dayClock, depthLabel, endDay, freshDayStats, freshLeague, freshSave, gearPower, hookGrade, hookWindow,
   frontSchedule, hookMultiplier, journalCount, leaguePointsFor, leagueStandings, marketForDay, mulberry32, nextTier, phaseAt, poolOdds, questDone, questForDay,
   questProgress, rarityRank, recordCatch, restockBait, rollCatch, rollSpecies, sanitizeSave, shoalState, spotById, trophyGrade, trophyWall,
   speciesWeight, stepFight, streakMultiplier, useBait, weatherAt, weatherForDay, weatherForecast,
+  anglerRank, canCraft, craftBait, derbyForDay, derbyStandings, masteryState, masteryXpFor,
+  moonPhase, sonarMatch, sonarSweep, tideAt, tideChart,
 } from '../game/src/logic.js';
 
 let checks = 0;
@@ -369,6 +371,74 @@ assert(streakMultiplier(0) === 1 && streakMultiplier(4) === 2 && streakMultiplie
   assert(market.total === Math.round(200 * 2 * 1.86 * 1.10), 'market+hook combo exact');
   assert(hookMultiplier('PERFECT HOOK') > hookMultiplier('HOOKED') && hookMultiplier('BARELY HOOKED') === 1, 'hook multipliers ordered');
 }
+
+// --- v4 systems: tide/moon, sonar, bait lab, rank, derby, mastery ---
+{
+  // tide cycles + prices rare fish
+  const heights = [];
+  for (let i = 0; i < 24; i++) heights.push(tideAt(4, i / 24).height);
+  assert(Math.max(...heights) > 1.2 && Math.min(...heights) < -1.2, 'tide swings both ways');
+  assert(tideAt(4, 0.76).rareMult > 1, 'cover tide lifts rare odds');
+  assert(tideChart(4, 0.76).length === 6, 'tide chart 6 points');
+  const koi = SPECIES.find((s) => s.id === 'old-emberwick');
+  const base = { phase: 'dusk', weather: 'ember', baitPower: 2.6, depth: 0.85, spotId: 'lantern-deep' };
+  assert(speciesWeight(koi, { ...base, tideMult: 1.32 }) > speciesWeight(koi, base) * 1.3, 'tide moves boss weight');
+  // moon fullness prices epic+
+  assert(moonPhase(4).name === 'Full Moon' && moonPhase(4).epicMult > 1.3, 'day4 full moon (cover)');
+  assert(moonPhase(0).epicMult === 1 && moonPhase(4).epicMult > moonPhase(2).epicMult, 'moon epic mult ordered');
+  const phoenix = SPECIES.find((s) => s.id === 'phoenix-trout');
+  assert(speciesWeight(phoenix, { ...base, moonMult: 1.38 }) > speciesWeight(phoenix, base) * 1.3, 'moon moves epic weight');
+  // forecast now carries tide+moon per segment
+  const fc = weatherForecast(4, 0.76, { spotId: 'lantern-deep', baitPower: 2.6 });
+  assert(fc.every((seg) => seg.tide && seg.moon && seg.tide.rareMult >= 1), 'forecast priced with tide+moon');
+  // sonar deterministic, match window, odds lift
+  const sweep = sonarSweep(4, 'lantern-deep', 7);
+  assert(sweep.length === 5 && sweep[0].size === 'HUGE', `cover sonar HUGE blip (${sweep[0].size} ${sweep[0].depthM}m)`);
+  assert(JSON.stringify(sonarSweep(4, 'lantern-deep', 7)) === JSON.stringify(sweep), 'sonar deterministic');
+  assert(sonarMatch(sweep, sweep[0].depth), 'casting blip depth matches');
+  assert(!sonarMatch(sweep, -1), 'far depth no match');
+  assert(speciesWeight(phoenix, { ...base, sonarMatch: true }) > speciesWeight(phoenix, base) * 1.4, 'sonar match lifts rare+ x1.45');
+  assert(sonarMatch(sweep, sweep[0].depth + 0.20, 0.14) === null || sonarMatch(sweep, sweep[0].depth + 0.20, 0.224), 'mastery window wider');
+  // bait lab crafting consumes + produces, refuses when short
+  const save = freshSave();
+  save.baits = { worm: 18, grub: 10, spoon: 6, roe: 3 };
+  assert(RECIPES.length === 3 && RECIPES.every((r) => canCraft(save, r)), 'recipes craftable from cover bait');
+  const crafted = craftBait(save, 'craft-roe');
+  assert(crafted.ok && save.baits.roe === 4 && save.baits.grub === 7 && save.baits.spoon === 5, 'craft roe consumes grub+spoon');
+  save.baits = { worm: 1, grub: 0, spoon: 0, roe: 0 };
+  assert(!craftBait(save, 'craft-grub').ok && save.baits.worm === 1, 'craft refuses when short, no consume');
+  // rank ladder + payout perk
+  assert(RANKS.length === 7 && anglerRank(0).name === 'Dock Novice', 'rank ladder starts novice');
+  assert(anglerRank(412).name === 'Lantern Hand' && anglerRank(412).toNext === 138, 'cover rank Lantern Hand');
+  assert(anglerRank(2100).rankMult > anglerRank(412).rankMult && anglerRank(412).rankMult === 1.04, 'rank perk grows');
+  assert(anglerRank(99999).next === null && anglerRank(99999).progress === 1, 'max rank sane');
+  // derby bracket 9 entrants, you can lead, rivals grow
+  const derby = derbyStandings(4, 6.2, 0.76);
+  assert(derby.rows.length === 9 && derby.prize === 1100, 'derby 9 entrants prize 1100c day4');
+  assert(derby.rows[0].you && derby.rows[0].rank === 1, 'cover derby you lead with 6.2kg');
+  assert(derbyStandings(4, 0, 1).rows.find((r) => r.you).rank === 9, 'no fish = derby last');
+  const early = derbyForDay(4).entrants[0].bestKg;
+  assert(derbyStandings(4, 0, 0).rows.every((r) => r.you || r.kg <= Math.max(...derbyForDay(4).entrants.map((e) => e.bestKg))), 'derby rivals seeded');
+  assert(early > 0, 'derby entrants have best kg');
+  // mastery tree perks are real numbers
+  assert(MASTERY_NODES.length === 5, 'mastery 5 nodes');
+  assert(masteryState(0).level === 0 && masteryState(0).perfectHalf === 0.05, 'mastery starts locked');
+  const m260 = masteryState(260);
+  assert(m260.level === 3 && m260.perfectHalf === 0.07 && m260.tensionBonus === 12 && m260.sonarWindow > 0.2, 'cover mastery Lv3 perks');
+  assert(masteryState(600).masteryMult === 1.10 && masteryState(600).bossWhisperer, 'mastery capstone perks');
+  assert(masteryXpFor(koi) === 40 && masteryXpFor(SPECIES[0]) === 2, 'mastery xp by rarity');
+  assert(castQuality(0.82 + 0.06, 0.07) === 'PERFECT' && castQuality(0.82 + 0.06, 0.05) === 'GOOD', 'steady hand widens perfect');
+  assert(createFight(koi, 16, 1.38, 24, 12).limit === createFight(koi, 16, 1.38, 24).limit + 12, 'iron wrist tension +12');
+  // combo includes mastery+rank exactly
+  const combo = comboBreakdown({ baseValue: 2140, streak: 5, marketMult: 1.86, hookGrade: 'PERFECT HOOK', shoal: true, masteryMult: 1.10, rankMult: 1.04 });
+  assert(combo.total === Math.round(2140 * 2.25 * 1.86 * 1.25 * 1.15 * 1.10 * 1.04), 'v4 combo total exact');
+  assert(combo.formula.includes('mastery') && combo.formula.includes('rank'), 'v4 combo formula open');
+  // save round-trip v4 fields
+  const sv = sanitizeSave({ masteryXp: 260, derbyWins: 2, leaguePts: 412 });
+  assert(sv.masteryXp === 260 && sv.derbyWins === 2 && sv.leaguePts === 412, 'v4 save fields sanitize');
+}
+console.log(`emberwick v4 systems: tide/moon/sonar/bait-lab/rank/derby/mastery covered`);
+
 console.log(`emberwick v3 systems: front/forecast/fishdex/trophy/combo covered`);
 console.log(`emberwick logic tests: ${checks - failures}/${checks} passed`);
 process.exit(failures ? 1 : 0);

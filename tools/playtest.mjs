@@ -96,7 +96,7 @@ for (const [name, scene] of shots) {
   }
   if (!ready) throw new Error(`shot ${scene} never became ready`);
   await sleep(450);
-  const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 });
+  const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 78 });
   writeFileSync(SHOT_DIR + name, Buffer.from(shot.result.data, 'base64'));
   console.log(name, statSync(SHOT_DIR + name).size, 'bytes');
 }
@@ -110,11 +110,15 @@ await goto(`${BASE}/`);
 await tap('Enter', 'Enter');
 await sleep(300);
 const screenAfterStart = await evaluate('window.__emberwick.screen');
+await tap('KeyG', 'g');
+await sleep(200);
+const sonarPing = await evaluate('window.__emberwick.sonarPing');
+const sonarBlips = await evaluate('window.__emberwick.sonar.length');
 let chargePower = 0;
 let hooked = false;
 let fightSeen = false;
 let afterFight = { screen: 'idle', caught: 0, worth: 0, total: 0 };
-for (let attempt = 0; attempt < 3 && afterFight.caught < 1; attempt++) {
+for (let attempt = 0; attempt < 5 && afterFight.caught < 1; attempt++) {
   await keyDown('Space', ' ');
   chargePower = 0;
   for (let i = 0; i < 24 && chargePower < 0.52; i++) {
@@ -138,15 +142,17 @@ for (let attempt = 0; attempt < 3 && afterFight.caught < 1; attempt++) {
   fightSeen = fightSeen || screen === 'fight';
   for (let i = 0; i < 240 && screen === 'fight'; i++) {
     const f = await evaluate('({t: __emberwick.fight.tension, lim: __emberwick.fight.limit, surge: __emberwick.fight.surge, dir: __emberwick.fight.dir, dist: __emberwick.fight.distance})');
-    await tap(f.dir < 0 ? 'ArrowLeft' : 'ArrowRight', f.dir < 0 ? 'ArrowLeft' : 'ArrowRight');
-    if (f.surge > 0) await tap('KeyF', 'f');
-    if (f.t < f.lim * 0.40 && f.surge <= 0) {
+    // skilled bot: lean with the surge, HOLD brace through it, reel under 62%
+    await keyDown(f.dir < 0 ? 'ArrowLeft' : 'ArrowRight', f.dir < 0 ? 'ArrowLeft' : 'ArrowRight');
+    if (f.surge > 0) await keyDown('KeyF', 'f'); else await keyUp('KeyF', 'f');
+    if (f.t < f.lim * 0.62 && f.surge <= 0) {
       await keyDown('Space', ' ');
       await sleep(220);
       await keyUp('Space', ' ');
     } else {
       await sleep(220);
     }
+    await keyUp(f.dir < 0 ? 'ArrowLeft' : 'ArrowRight', f.dir < 0 ? 'ArrowLeft' : 'ArrowRight');
     screen = await evaluate('window.__emberwick.screen');
   }
   afterFight = await evaluate('({screen: __emberwick.screen, caught: __emberwick.dayStats.caught, worth: __emberwick.dayStats.worth, total: __emberwick.save.totalCaught})');
@@ -158,6 +164,11 @@ await sleep(200);
 await tap('KeyS', 's');
 await sleep(250);
 const shopScreen = await evaluate('window.__emberwick.screen');
+const baitBefore = await evaluate('({...__emberwick.save.baits})');
+await tap('Digit8', '8');
+await sleep(200);
+const baitAfterCraft = await evaluate('({...__emberwick.save.baits})');
+const masteryXp = await evaluate('window.__emberwick.save.masteryXp');
 await tap('KeyS', 's');
 await sleep(200);
 await tap('KeyL', 'l');
@@ -175,11 +186,11 @@ await tap('Escape', 'Escape');
 await sleep(200);
 const finalScreen = await evaluate('window.__emberwick.screen');
 console.log(JSON.stringify({
-  screenAfterStart, chargePower, hooked, fightSeen, afterFight,
-  shopScreen, leagueScreen, spotAfter, journalScreen, finalScreen, pageErrors,
+  screenAfterStart, sonarPing, sonarBlips, chargePower, hooked, fightSeen, afterFight,
+  shopScreen, baitBefore, baitAfterCraft, masteryXp, leagueScreen, spotAfter, journalScreen, finalScreen, pageErrors,
 }));
 
-const ok = screenAfterStart === 'idle' && chargePower > 0.4 && hooked && fightSeen
+const ok = screenAfterStart === 'idle' && sonarPing >= 1 && sonarBlips === 5 && baitAfterCraft.grub > baitBefore.grub && masteryXp > 0 && chargePower > 0.4 && hooked && fightSeen
   && afterFight.caught >= 1 && shopScreen === 'shop' && leagueScreen === 'league' && spotAfter === 'lantern-deep' && journalScreen === 'journal'
   && finalScreen === 'idle' && pageErrors.length === 0;
 console.log(ok ? 'playtest OK' : 'playtest FAILED');

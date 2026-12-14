@@ -1,7 +1,7 @@
 // Emberwick Angler pure logic: RNG, species rolls, cast/bite/tension fight,
 // shop, quests, day cycle, leaderboard, save shape. No DOM, fully testable.
 
-import { BAITS, CONTRACTS, DAY_SECONDS, PHASES, QUESTS, RARITIES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from './data.js';
+import { BAITS, CONTRACTS, DAY_SECONDS, DERBY_EXTRA, MASTERY_NODES, PHASES, QUESTS, RANKS, RARITIES, RECIPES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from './data.js';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -38,6 +38,14 @@ export function speciesWeight(sp, ctx = {}) {
   const spot = SPOTS.find((x) => x.id === ctx.spotId);
   if (spot && rarityRank(sp.rarity) >= 2) w *= spot.rareBoost;
   if (ctx.shoal && rarityRank(sp.rarity) >= 1) w *= 2.1; // migrating shoal rush
+  // v4: tide + moon + sonar + mastery move the same pool the cover prices.
+  const tideMult = ctx.tideMult ?? 1;
+  if (rarityRank(sp.rarity) >= 2) w *= tideMult;
+  if (rarityRank(sp.rarity) >= 4) w *= 1 + (tideMult - 1) * 0.8;
+  const moonMult = ctx.moonMult ?? 1;
+  if (rarityRank(sp.rarity) >= 3) w *= moonMult;
+  if (ctx.sonarMatch && rarityRank(sp.rarity) >= 2) w *= 1.45;
+  if (ctx.bossWhisperer && sp.rarity === 'legendary') w *= 1.5;
   return w;
 }
 
@@ -69,9 +77,9 @@ export function castDepth(power) {
   return clamp(power, 0, 1);
 }
 // Sweet spot near 0.82 power: perfect casts bite faster.
-export function castQuality(power) {
+export function castQuality(power, perfectHalf = 0.05) {
   const d = Math.abs(power - 0.82);
-  if (d < 0.05) return 'PERFECT';
+  if (d < perfectHalf) return 'PERFECT';
   if (d < 0.16) return 'GOOD';
   return power < 0.4 ? 'SHORT' : 'WILD';
 }
@@ -100,13 +108,13 @@ export function bossPhase(f) {
   if (!f || !f.boss) return 0;
   return f.stamina > 0.66 ? 1 : f.stamina > 0.33 ? 2 : 3;
 }
-export function createFight(sp, kg, linePower, distance) {
+export function createFight(sp, kg, linePower, distance, tensionBonus = 0) {
   return {
     boss: sp.rarity === 'legendary' || sp.rarity === 'epic',
     speciesId: sp.id,
     strength: sp.strength * (0.75 + (kg / sp.kg[1]) * 0.55),
     tension: 18,
-    limit: 100 * linePower,
+    limit: 100 * linePower + tensionBonus,
     distance: Math.max(6, distance),
     startDistance: Math.max(6, distance),
     stamina: 1,
@@ -189,6 +197,8 @@ export function freshSave() {
     board: [], // { day, worth, caught }
     baits: Object.fromEntries(BAITS.map((b) => [b.id, b.start])),
     leaguePts: 0,
+    masteryXp: 0,
+    derbyWins: 0,
     spotId: 'lantern-pier',
     muted: false,
   };
@@ -222,6 +232,8 @@ export function sanitizeSave(raw) {
     for (const b of BAITS) if (Number.isFinite(raw.baits[b.id])) s.baits[b.id] = clamp(Math.floor(raw.baits[b.id]), 0, 99);
   }
   if (Number.isFinite(raw.leaguePts)) s.leaguePts = Math.max(0, Math.floor(raw.leaguePts));
+  if (Number.isFinite(raw.masteryXp)) s.masteryXp = Math.max(0, Math.floor(raw.masteryXp));
+  if (Number.isFinite(raw.derbyWins)) s.derbyWins = Math.max(0, Math.floor(raw.derbyWins));
   if (SPOTS.some((x) => x.id === raw.spotId)) s.spotId = raw.spotId;
   s.muted = Boolean(raw.muted);
   return s;
@@ -421,6 +433,8 @@ export function weatherForecast(day, dayT, ctx = {}) {
     const abs = cur + k;
     const segDay = day + Math.floor(abs / FRONT_SEGMENTS);
     const seg = (segDay === day ? sched : frontSchedule(segDay))[abs % FRONT_SEGMENTS];
+    const tide = tideAt(segDay, seg.from + 0.06);
+    const moon = moonPhase(segDay);
     const odds = poolOdds({
       phase: seg.phase.id,
       weather: seg.weather.id,
@@ -428,6 +442,9 @@ export function weatherForecast(day, dayT, ctx = {}) {
       depth: ctx.depth ?? spotById(ctx.spotId).depth,
       spotId: ctx.spotId,
       shoal: k === 0 ? Boolean(ctx.shoal) : false,
+      tideMult: tide.rareMult,
+      moonMult: moon.epicMult,
+      bossWhisperer: Boolean(ctx.bossWhisperer),
     });
     out.push({
       when: k === 0 ? 'NOW' : seg.clock,
@@ -439,6 +456,7 @@ export function weatherForecast(day, dayT, ctx = {}) {
       legendaryPct: odds.legendaryPct,
       topSpecies: odds.top[0].species,
       topPct: odds.top[0].pct,
+      tide, moon,
     });
   }
   return out;
@@ -474,11 +492,11 @@ export function hookMultiplier(grade) {
 // Open combo math: every multiplier that prices a landed fish, itemised.
 // landFish pays exactly comboBreakdown(...).total — the cover panel and the
 // caught card show these same lines, nothing hidden.
-export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrade: grade = null, shoal = false }) {
+export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrade: grade = null, shoal = false, masteryMult = 1, rankMult = 1 }) {
   const streakMult = streakMultiplier(streak);
   const hookMult = hookMultiplier(grade);
   const shoalMult = shoal ? 1.15 : 1;
-  const mult = streakMult * marketMult * hookMult * shoalMult;
+  const mult = streakMult * marketMult * hookMult * shoalMult * masteryMult * rankMult;
   const lines = [
     { label: `BASE ${Math.round(baseValue)}c`, mult: 1 },
     { label: `STREAK x${streak}`, mult: streakMult },
@@ -486,15 +504,161 @@ export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrad
   if (marketMult !== 1) lines.push({ label: 'MARKET', mult: marketMult });
   if (hookMult !== 1) lines.push({ label: grade === 'PERFECT HOOK' ? 'PERFECT HOOK' : 'HOOK', mult: hookMult });
   if (shoalMult !== 1) lines.push({ label: 'SHOAL', mult: shoalMult });
+  if (masteryMult !== 1) lines.push({ label: 'MASTERY', mult: masteryMult });
+  if (rankMult !== 1) lines.push({ label: 'RANK', mult: rankMult });
   return {
     baseValue: Math.round(baseValue),
-    streakMult, marketMult, hookMult, shoalMult,
+    streakMult, marketMult, hookMult, shoalMult, masteryMult, rankMult,
     mult,
     total: Math.round(baseValue * mult),
     lines,
     formula: `${Math.round(baseValue)}c x${streakMult.toFixed(2)} streak`
       + (marketMult !== 1 ? ` x${marketMult.toFixed(2)} market` : '')
       + (hookMult !== 1 ? ` x${hookMult.toFixed(2)} hook` : '')
-      + (shoalMult !== 1 ? ` x${shoalMult.toFixed(2)} shoal` : ''),
+      + (shoalMult !== 1 ? ` x${shoalMult.toFixed(2)} shoal` : '')
+      + (masteryMult !== 1 ? ` x${masteryMult.toFixed(2)} mastery` : '')
+      + (rankMult !== 1 ? ` x${rankMult.toFixed(2)} rank` : ''),
+  };
+}
+
+
+// ---- v4: tide chart + moon phase, sonar, bait lab, rank ladder,
+// ---- daily derby bracket, rod mastery tree. Every number shown on the
+// ---- cover is computed here and fed into the same bite pool / payout.
+
+// Tide: 2 full cycles a day, phase-shifted by day. Height in metres,
+// rareMult prices rare+ fish in speciesWeight (flood brings them in).
+export function tideAt(day, dayT) {
+  const phase = ((dayT * 2 + (day % 7) * 0.13) % 1 + 1) % 1; // 0..1 per cycle
+  const height = Math.sin(phase * Math.PI * 2) * 1.4; // -1.4..+1.4 m
+  const rising = Math.cos(phase * Math.PI * 2) > 0;
+  const label = Math.abs(height) > 1.05 ? (height > 0 ? 'HIGH TIDE' : 'LOW TIDE')
+    : rising ? 'FLOOD ↑' : 'EBB ↓';
+  const rareMult = 1 + Math.max(0, height) * 0.23 + (rising ? 0.08 : 0);
+  return { height, rising, label, rareMult, phase };
+}
+// Next 6 tide points for the chart strip (height + clock).
+export function tideChart(day, dayT, n = 6) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = dayT + i * (1 / 12);
+    const d = day + Math.floor(t);
+    out.push({ clock: dayClock(((t % 1) + 1) % 1), ...tideAt(d, ((t % 1) + 1) % 1) });
+  }
+  return out;
+}
+
+const MOON_NAMES = ['New Moon', 'Waxing Crescent', 'First Quarter', 'Waxing Gibbous',
+  'Full Moon', 'Waning Gibbous', 'Last Quarter', 'Waning Crescent'];
+const MOON_ICONS = ['●', '◐', '◑', '◕', '○', '◔', '◒', '◖'];
+// Moon: 8-day cycle by day. Fuller moon lifts epic+ odds (moonMult).
+export function moonPhase(day) {
+  const idx = ((day % 8) + 8) % 8;
+  const fullness = 1 - Math.abs(idx - 4) / 4; // 0 new .. 1 full
+  return {
+    index: idx, name: MOON_NAMES[idx], icon: MOON_ICONS[idx], fullness,
+    epicMult: 1 + fullness * 0.38,
+  };
+}
+
+// Sonar: deterministic blips for a spot+ping. Each blip is a real fish
+// shadow at a depth band; casting into its band (sonarMatch) lifts rare+
+// odds x1.45 and bites faster. Ping again (G) for a fresh sweep.
+export function sonarSweep(day, spotId, ping = 0) {
+  const spotIdx = Math.max(0, SPOTS.findIndex((x) => x.id === spotId));
+  const rng = mulberry32(day * 6151 + spotIdx * 733 + ping * 104729 + 29);
+  const blips = [];
+  const n = 5;
+  for (let i = 0; i < n; i++) {
+    const depth = clamp(0.12 + rng() * 0.86, 0, 1);
+    const sizeT = Math.pow(rng(), 1.4);
+    const rarityIdx = sizeT > 0.86 ? 4 : sizeT > 0.68 ? 3 : sizeT > 0.45 ? 2 : sizeT > 0.22 ? 1 : 0;
+    blips.push({
+      depth,
+      depthM: Math.round((1 + depth * 8) * 10) / 10,
+      size: sizeT > 0.68 ? 'HUGE' : sizeT > 0.45 ? 'BIG' : sizeT > 0.22 ? 'MED' : 'SMALL',
+      rarityIdx,
+      x: 0.15 + rng() * 0.8,
+    });
+  }
+  blips.sort((a, b) => b.rarityIdx - a.rarityIdx || b.depth - a.depth);
+  return blips;
+}
+export function sonarMatch(blips, castDepthValue, window = 0.14) {
+  if (!blips || !blips.length) return null;
+  let best = null;
+  for (const b of blips) {
+    const d = Math.abs(b.depth - castDepthValue);
+    if (d <= window && (!best || b.rarityIdx > best.rarityIdx)) best = b;
+  }
+  return best;
+}
+
+// Bait lab: craft better bait from cheaper bait (keys 8/9/0 in shop).
+export function canCraft(save, recipe) {
+  return Object.entries(recipe.needs).every(([id, n]) => (save.baits[id] || 0) >= n);
+}
+export function craftBait(save, recipeId) {
+  const recipe = RECIPES.find((r) => r.id === recipeId);
+  if (!recipe) return { ok: false, reason: 'NO RECIPE' };
+  if (!canCraft(save, recipe)) return { ok: false, reason: 'NEED BAIT', recipe };
+  for (const [id, n] of Object.entries(recipe.needs)) save.baits[id] -= n;
+  save.baits[recipe.out] = Math.min(99, (save.baits[recipe.out] || 0) + recipe.outN);
+  return { ok: true, recipe };
+}
+
+// Angler rank ladder from lifetime league points; perk is a real payout
+// multiplier fed into comboBreakdown as rankMult.
+export function anglerRank(pts) {
+  let idx = 0;
+  for (let i = 0; i < RANKS.length; i++) if (pts >= RANKS[i].pts) idx = i;
+  const cur = RANKS[idx];
+  const next = RANKS[idx + 1] || null;
+  const rankMult = 1 + idx * 0.02 + (idx >= 5 ? 0.01 : 0) + (idx >= 6 ? 0.02 : 0);
+  return {
+    index: idx, name: cur.name, perk: cur.perk, rankMult,
+    next, toNext: next ? next.pts - pts : 0,
+    progress: next ? (pts - cur.pts) / (next.pts - cur.pts) : 1,
+  };
+}
+
+// Daily derby: 8-entrant bracket (you + 5 rivals + 3 derby regulars,
+// seeded per day). Biggest single fish today wins the prize pool; rivals
+// post seeded best-kg that grows through the day (dayT).
+export function derbyForDay(day) {
+  const rng = mulberry32(day * 424243 + 7);
+  const entrants = [...RIVALS, ...DERBY_EXTRA].map((r) => ({
+    name: r.name, color: r.color, skill: r.skill,
+    bestKg: Math.round((1.2 + rng() * 5.4 * r.skill) * 10) / 10,
+  }));
+  return { prize: 500 + (day % 5) * 150, entrants };
+}
+export function derbyStandings(day, yourBestKg, dayT = 1) {
+  const { prize, entrants } = derbyForDay(day);
+  const rows = entrants.map((e) => ({
+    ...e, kg: Math.round(e.bestKg * clamp(0.35 + dayT * 0.85, 0, 1.15) * 10) / 10,
+  }));
+  rows.push({ name: 'You', you: true, kg: Math.round(yourBestKg * 10) / 10, color: '#ffd76b' });
+  rows.sort((a, b) => b.kg - a.kg);
+  return { prize, rows: rows.map((r, i) => ({ ...r, rank: i + 1 })) };
+}
+
+// Rod mastery: XP per landed fish by rarity; nodes unlock real perks.
+export function masteryXpFor(sp) {
+  return [2, 4, 8, 16, 40][rarityRank(sp.rarity)] || 2;
+}
+export function masteryState(xp) {
+  const unlocked = MASTERY_NODES.filter((n) => xp >= n.xp);
+  const next = MASTERY_NODES.find((n) => xp < n.xp) || null;
+  const has = (id) => unlocked.some((n) => n.id === id);
+  return {
+    xp, level: unlocked.length, unlocked, next,
+    toNext: next ? next.xp - xp : 0,
+    progress: next ? xp / next.xp : 1,
+    perfectHalf: has('steady-hand') ? 0.07 : 0.05,
+    tensionBonus: has('iron-wrist') ? 12 : 0,
+    sonarWindow: has('sonar-ear') ? 0.224 : 0.14,
+    masteryMult: has('combo-weaver') ? 1.10 : 1,
+    bossWhisperer: has('boss-whisperer'),
   };
 }

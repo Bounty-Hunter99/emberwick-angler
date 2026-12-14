@@ -122,3 +122,35 @@ export const CONTRACTS = [
   { id: 'c-streak', label: 'Reach a ×5 streak', kind: 'streak', target: 5, reward: 180 },
 ];
 
+
+// v4 systems: bait lab recipes, angler rank ladder, rod mastery tree,
+// daily derby entrants. All numbers below are the real game numbers.
+export const RECIPES = [
+  { id: 'craft-grub', key: '8', out: 'grub', outN: 2, needs: { worm: 3 }, label: '3 Worm → 2 Glow Grub', note: 'glow mash' },
+  { id: 'craft-spoon', key: '9', out: 'spoon', outN: 1, needs: { worm: 2, grub: 2 }, label: '2 Worm + 2 Grub → Copper Spoon', note: 'hammered lure' },
+  { id: 'craft-roe', key: '0', out: 'roe', outN: 1, needs: { grub: 3, spoon: 1 }, label: '3 Grub + 1 Spoon → Ember Roe', note: 'boss bait' },
+];
+
+export const RANKS = [
+  { name: 'Dock Novice', pts: 0, perk: '—' },
+  { name: 'Reed Walker', pts: 120, perk: '+2% payout' },
+  { name: 'Lantern Hand', pts: 300, perk: '+4% payout' },
+  { name: 'Tide Reader', pts: 550, perk: '+6% payout' },
+  { name: 'Moonpool Adept', pts: 900, perk: '+8% payout' },
+  { name: 'Ember Master', pts: 1400, perk: '+11% payout' },
+  { name: "Wickmother's Rival", pts: 2100, perk: '+15% payout' },
+];
+
+export const MASTERY_NODES = [
+  { id: 'steady-hand', name: 'Steady Hand', xp: 40, note: 'PERFECT zone +40% wider' },
+  { id: 'iron-wrist', name: 'Iron Wrist', xp: 110, note: 'tension limit +12' },
+  { id: 'sonar-ear', name: 'Sonar Ear', xp: 210, note: 'sonar match window +60%' },
+  { id: 'combo-weaver', name: 'Combo Weaver', xp: 340, note: 'combo payout +10%' },
+  { id: 'boss-whisperer', name: 'Boss Whisperer', xp: 520, note: 'legendary odds x1.5' },
+];
+
+export const DERBY_EXTRA = [
+  { name: 'Captain Rho', skill: 1.22, color: '#ff9a8a' },
+  { name: 'Nia the Net', skill: 1.08, color: '#ffd76b' },
+  { name: 'Grandpa Fen', skill: 0.86, color: '#a8b8a0' },
+];

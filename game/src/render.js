@@ -1,15 +1,15 @@
 // Emberwick Angler renderer: layered dusk-lantern lake, giant labelled fish,
 // dense HUD (tension, catch log, shop, journal strip, quest). Canvas 1280x800.
 
-import { BAITS, RARITIES, SHOP, SPECIES, SPOTS } from './data.js';
-import { bossPhase, clamp, comboBreakdown, contractProgress, dayClock, journalCount, leagueStandings, poolOdds, questProgress, rarityOf, spotById, trophyWall, weatherForecast } from './logic.js';
+import { BAITS, MASTERY_NODES, RANKS, RARITIES, RECIPES, SHOP, SPECIES, SPOTS } from './data.js';
+import { anglerRank, bossPhase, canCraft, clamp, comboBreakdown, contractProgress, dayClock, derbyStandings, journalCount, leagueStandings, masteryState, moonPhase, poolOdds, questProgress, rarityOf, spotById, tideAt, tideChart, trophyWall, weatherForecast } from './logic.js';
 
 export const W = 1280;
 export const H = 800;
 const HORIZON = 318;
 const DOCK_Y = 516;
-const FISHER_X = 218;
-const FISHER_S = 1.5;
+const FISHER_X = 206;
+const FISHER_S = 1.68;
 
 const PALETTES = {
   dawn: { sky: ['#5a7fb8', '#a88bb8', '#f0aa7e', '#fbe0ae'], water: ['#4a8296', '#2f5f78', '#1c4258'], hill: '#5a6a8e', hill2: '#3d4c6e', sun: '#ffd9a0' },
@@ -28,12 +28,23 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function panel(ctx, x, y, w, h, fill = 'rgba(16,20,42,0.82)', stroke = 'rgba(255,184,77,0.55)') {
+
+function panel(ctx, x, y, w, h, fill = 'rgba(16,20,42,0.86)', stroke = 'rgba(255,184,77,0.55)') {
   rr(ctx, x, y, w, h, 14);
-  ctx.fillStyle = fill;
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, fill);
+  g.addColorStop(1, 'rgba(8,10,28,0.90)');
+  ctx.fillStyle = g;
   ctx.fill();
   ctx.strokeStyle = stroke;
   ctx.lineWidth = 2;
+  ctx.stroke();
+  rr(ctx, x + 3, y + 3, w - 6, Math.min(20, h - 6), 10);
+  ctx.fillStyle = 'rgba(255,230,180,0.07)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+  ctx.lineWidth = 1;
+  rr(ctx, x + 4, y + 4, w - 8, h - 8, 11);
   ctx.stroke();
 }
 
@@ -182,6 +193,18 @@ export function drawFish(ctx, sp, x, y, len, dir = -1, t = 0, opts = {}) {
         const ly = Math.sin(i * 0.55 + t * 3) * hgt * 0.03 - hgt * 0.02;
         ctx.beginPath(); ctx.arc(lx, ly, Math.max(1.4, len * 0.007), 0, Math.PI * 2); ctx.fill();
       }
+    }
+    if (big) {
+      // iridescent scale sheen: alternating cyan/magenta glints
+      for (let i = 0; i < 26; i++) {
+        const sx = (pseudo(i * 17 + 5) - 0.5) * len * 0.72;
+        const sy = (pseudo(i * 23 + 9) - 0.5) * hgt * 0.62;
+        ctx.fillStyle = i % 2 ? 'rgba(127,224,212,0.20)' : 'rgba(242,167,195,0.18)';
+        ctx.beginPath(); ctx.ellipse(sx, sy, len * 0.030, hgt * 0.055, -0.4, 0, Math.PI * 2); ctx.fill();
+      }
+      // cheek blush, charming boss
+      ctx.fillStyle = 'rgba(255,140,120,0.35)';
+      ctx.beginPath(); ctx.ellipse(len * 0.30, hgt * 0.16, len * 0.045, hgt * 0.10, 0, 0, Math.PI * 2); ctx.fill();
     }
     // patterns
     if (sp.pattern === 'stripes' || sp.pattern === 'bands') {
@@ -412,6 +435,39 @@ function drawSky(ctx, G, pal) {
     ctx.quadraticCurveTo(bx + 3, by - 3, bx + 9, by + flap);
     ctx.stroke();
   }
+  // aurora ribbons (dusk/night depth)
+  if (starAlpha > 0) {
+    for (let band = 0; band < 3; band++) {
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 32) {
+        const y = 66 + band * 26 + Math.sin(x * 0.004 + G.t * 0.35 + band * 1.7) * 22;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = band === 1 ? `rgba(127,224,212,${0.16 * starAlpha})` : `rgba(160,140,255,${0.12 * starAlpha})`;
+      ctx.lineWidth = 15 - band * 3;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+  }
+  // giant moon with craters, right of frame behind the boss
+  if (G.phase.id === 'dusk' || G.phase.id === 'night') {
+    const mx = 918, my = 158, mr = 62;
+    const mg = ctx.createRadialGradient(mx, my, 10, mx, my, 170);
+    mg.addColorStop(0, 'rgba(240,238,255,0.50)');
+    mg.addColorStop(1, 'rgba(240,238,255,0)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(mx - 175, my - 175, 350, 350);
+    const moonGrad = ctx.createRadialGradient(mx - 18, my - 20, 8, mx, my, mr);
+    moonGrad.addColorStop(0, '#fffdf2');
+    moonGrad.addColorStop(0.75, '#e9e4cf');
+    moonGrad.addColorStop(1, '#c9c2a8');
+    ctx.fillStyle = moonGrad;
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(170,162,140,0.45)';
+    for (const [cx, cy, cr] of [[-22, -12, 11], [16, 8, 14], [-4, 28, 8], [30, -26, 7], [-34, 18, 6]]) {
+      ctx.beginPath(); ctx.arc(mx + cx, my + cy, cr, 0, Math.PI * 2); ctx.fill();
+    }
+  }
   // mountain layers
   const ridge = (base, amp, color, seed) => {
     ctx.fillStyle = color;
@@ -443,6 +499,25 @@ function drawSky(ctx, G, pal) {
   ctx.fillRect(px0 - 1.5, py0 - 66, 3, 14);
   ctx.fillStyle = `rgba(255,196,96,${0.75 + 0.25 * Math.sin(G.t * 6)})`;
   ctx.fillRect(px0 - 5, py0 + 16, 10, 13);
+  // waterfall from the shrine ridge into the lake
+  const wfg = ctx.createLinearGradient(0, HORIZON - 70, 0, HORIZON + 60);
+  wfg.addColorStop(0, 'rgba(210,240,250,0.75)');
+  wfg.addColorStop(1, 'rgba(210,240,250,0.10)');
+  ctx.fillStyle = wfg;
+  ctx.beginPath();
+  ctx.moveTo(1026, HORIZON - 64);
+  ctx.quadraticCurveTo(1034, HORIZON - 10, 1028, HORIZON + 44);
+  ctx.lineTo(1052, HORIZON + 44);
+  ctx.quadraticCurveTo(1048, HORIZON - 12, 1046, HORIZON - 64);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(1032 + i * 5, HORIZON - 58 + ((G.t * 60 + i * 23) % 90));
+    ctx.lineTo(1031 + i * 5, HORIZON - 40 + ((G.t * 60 + i * 23) % 90));
+    ctx.stroke();
+  }
   // pine silhouettes on far shore
   ctx.fillStyle = pal.hill2;
   for (let i = 0; i < 46; i++) {
@@ -578,6 +653,38 @@ function drawWater(ctx, G, pal) {
       ctx.fillStyle = '#ffd76b';
       ctx.beginPath(); ctx.arc(lx, ly - 5, 3.4, 0, Math.PI * 2); ctx.fill();
     }
+  }
+  // kelp forest silhouettes + bubble columns + lake-bed rocks (depth)
+  for (let i = 0; i < 16; i++) {
+    const kx = 400 + pseudo(i * 67) * 860;
+    const kh = 70 + pseudo(i * 29) * 130;
+    const sway = Math.sin(G.t * 1.1 + i * 1.9) * 14;
+    ctx.strokeStyle = i % 3 ? 'rgba(18,64,52,0.55)' : 'rgba(24,86,64,0.62)';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(kx, 700);
+    ctx.quadraticCurveTo(kx + sway * 0.4, 700 - kh * 0.55, kx + sway, 700 - kh);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(46,130,92,0.55)';
+    for (let leaf = 0; leaf < 3; leaf++) {
+      const ly = 700 - kh * (0.35 + leaf * 0.24);
+      ctx.beginPath();
+      ctx.ellipse(kx + sway * (0.3 + leaf * 0.3) + (leaf % 2 ? 11 : -11), ly, 13, 5, leaf % 2 ? 0.5 : -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  for (let i = 0; i < 42; i++) {
+    const bx = 420 + pseudo(i * 83) * 840;
+    const by = 680 - ((pseudo(i * 41) * 300 + G.t * (18 + pseudo(i) * 26)) % 320);
+    ctx.strokeStyle = `rgba(210,240,250,${0.18 + pseudo(i * 7) * 0.30})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(bx + Math.sin(G.t * 2 + i) * 3, by, 2 + pseudo(i * 13) * 4.5, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(16,26,48,0.72)';
+  for (let i = 0; i < 9; i++) {
+    const rx = 430 + pseudo(i * 97) * 820;
+    ctx.beginPath(); ctx.ellipse(rx, 682 + pseudo(i * 31) * 12, 34 + pseudo(i * 17) * 42, 15 + pseudo(i * 19) * 10, 0, Math.PI, Math.PI * 2); ctx.fill();
   }
   // ripples
   for (const r of G.ripples) {
@@ -910,7 +1017,7 @@ function drawFightFish(ctx, G) {
     ? Math.max(0, Math.sin(G.t * 1.7)) ** 2
     : 0.55;
   const fy = 524 - leap * 104 - (sp.rarity === 'legendary' ? 24 : 0);
-  const len = sp.rarity === 'legendary' ? 468 : sp.rarity === 'epic' ? 408 : sp.rarity === 'rare' ? 348 : 282;
+  const len = sp.rarity === 'legendary' ? 548 : sp.rarity === 'epic' ? 462 : sp.rarity === 'rare' ? 392 : 318;
   // splash crown + spray + ember sparks under the boss
   for (let i = 0; i < 44; i++) {
     const sx = baseX + (pseudo(i * 17 + Math.floor(G.t * 6)) - 0.5) * len * 0.80;
@@ -934,6 +1041,11 @@ function drawFightFish(ctx, G) {
     const dy = fy + len * 0.15 + pseudo(i * 13) * 26;
     ctx.beginPath(); ctx.moveTo(dx, dy); ctx.lineTo(dx, dy + 13 + pseudo(i) * 16); ctx.stroke();
   }
+  // wavy reflection shadow under the leaping fish
+  ctx.save();
+  ctx.globalAlpha = 0.15;
+  drawFish(ctx, sp, baseX + Math.sin(G.t * 3.1) * 7, 592, len * 0.94, -1, G.t * 0.8, { silhouette: true });
+  ctx.restore();
   const mouth = drawFish(ctx, sp, baseX, fy, len, -1, G.t, { tilt: -0.07 - leap * 0.13 });
   G.bobber = { active: true, x: mouth.mouthX, y: mouth.mouthY };
   // name banner
@@ -959,10 +1071,11 @@ function drawFightFish(ctx, G) {
 function drawTopBar(ctx, G) {
   panel(ctx, 14, 12, 1252, 62);
   text(ctx, 'EMBERWICK ANGLER', 34, 34, 25, '#ffb84d');
-  text(ctx, 'lantern lake • 24 species', 34, 58, 13, '#b9c2d8');
+  const rank0 = anglerRank(G.save.leaguePts || 0);
+  text(ctx, `lantern lake • 24 species • ${rank0.name}`, 34, 58, 13, '#b9c2d8');
   const stats = [
     [`DAY ${G.save.day}`, dayClock(G.dayT)],
-    [`${G.weather.icon} ${G.weather.label}`, G.phase.label],
+    [`${G.weather.icon} ${G.weather.label}`, `${G.phase.label} • ${moonPhase(G.save.day).icon} ${moonPhase(G.save.day).name}`],
     [`CAUGHT ${G.dayStats.caught}`, `total ${G.save.totalCaught}`],
     [`DAY WORTH ${G.dayStats.worth}c`, `best ${G.save.bestDayWorth}c`],
     [`COINS ${G.save.coins}c`, `journal ${journalCount(G.save)}/24`],
@@ -1008,13 +1121,14 @@ function drawMeter(ctx, G) {
     text(ctx, G.screen === 'charging' ? 'RELEASE TO CAST!' : 'HOLD SPACE / MOUSE', x + w - 18, y + 17, 15, '#b9c2d8', 'right');
     const bx = x + 18, bw = w - 36, by = y + 30;
     rr(ctx, bx, by, bw, 15, 7); ctx.fillStyle = '#232a4a'; ctx.fill();
+    const half = masteryState(G.save.masteryXp || 0).perfectHalf;
     ctx.fillStyle = 'rgba(127,208,138,0.55)';
-    ctx.fillRect(bx + bw * 0.77, by, bw * 0.10, 15); // perfect zone
+    ctx.fillRect(bx + bw * (0.82 - half), by, bw * half * 2, 15); // perfect zone (mastery widens)
     const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
     grad.addColorStop(0, '#5fb6e8'); grad.addColorStop(0.8, '#7fd08a'); grad.addColorStop(1, '#ffb84d');
     rr(ctx, bx, by, Math.max(10, bw * G.power), 15, 7); ctx.fillStyle = grad; ctx.fill();
     text(ctx, 'PERFECT', bx + bw * 0.82, by + 26, 11, '#7fd08a', 'center');
-    text(ctx, `ROD ${SHOP.rod[G.save.tiers.rod].name} • BAIT ${SHOP.bait[G.save.tiers.bait].name}`, bx, by + 26, 12, '#b9c2d8');
+    text(ctx, `ROD ${SHOP.rod[G.save.tiers.rod].name} • MASTERY Lv${masteryState(G.save.masteryXp || 0).level} • G sonar`, bx, by + 26, 12, '#b9c2d8');
   } else {
     text(ctx, G.screen === 'bite' ? '★ BITE! HOOK NOW! ★' : 'WATCH THE BOBBER…', x + w / 2, y + 20, 21,
       G.screen === 'bite' ? '#ffd76b' : '#b9c2d8', 'center');
@@ -1023,43 +1137,49 @@ function drawMeter(ctx, G) {
   }
 }
 
+
 function drawSidePanel(ctx, G) {
-  const x = 1004, y = 122, w = 262, h = 552;
+  const x = 1004, y = 122, w = 262, h = 524;
   panel(ctx, x, y, w, h);
-  text(ctx, 'CATCH LOG', x + 18, y + 26, 19, '#ffb84d');
-  pill(ctx, `${G.dayStats.caught} TODAY`, x + w - 118, y + 26, '#2e7d7b', '#f7ecd4', 13);
+  text(ctx, 'CATCH LOG', x + 18, y + 24, 19, '#ffb84d');
+  pill(ctx, `${G.dayStats.caught} TODAY`, x + w - 118, y + 24, '#2e7d7b', '#f7ecd4', 13);
   const log = G.dayStats.log;
   if (log.length === 0) {
-    text(ctx, 'No fish yet today.', x + 18, y + 62, 15, '#9fb4cc');
-    text(ctx, 'Cast into the lantern light.', x + 18, y + 84, 13, '#7e90ac');
+    text(ctx, 'No fish yet today.', x + 18, y + 58, 15, '#9fb4cc');
+    text(ctx, 'Cast into the lantern light.', x + 18, y + 80, 13, '#7e90ac');
   }
   log.slice(0, 3).forEach((entry, i) => {
     const sp = SPECIES.find((s) => s.id === entry.speciesId);
-    const ry = y + 58 + i * 42;
-    rr(ctx, x + 12, ry - 17, w - 24, 36, 9);
+    const ry = y + 54 + i * 38;
+    rr(ctx, x + 12, ry - 16, w - 24, 34, 9);
     ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
     drawFish(ctx, sp, x + 52, ry + 1, 48, 1, G.t + i);
     text(ctx, sp.name, x + 80, ry - 6, 14.5, rarityOf(sp.rarity).color);
     text(ctx, `${entry.kg.toFixed(1)} kg • ${entry.value}c`, x + 80, ry + 11, 12.5, '#b9c2d8');
   });
-  // FISHDEX: exact rarity odds at this spot + bait + phase + weather
+  // FISHDEX ODDS: exact pool at spot+bait+phase+weather+tide+moon+sonar
   const bait = BAITS.find((b) => b.id === G.baitId) || BAITS[0];
+  const tide = tideAt(G.save.day, G.dayT);
+  const moon = moonPhase(G.save.day);
   const odds = poolOdds({
     phase: G.phase.id, weather: G.weather.id, baitPower: bait.power,
     depth: spotById(G.spotId).depth, spotId: G.spotId, shoal: G.shoal?.active,
+    tideMult: tide.rareMult, moonMult: moon.epicMult,
+    sonarMatch: Boolean(G.sonarHit),
+    bossWhisperer: masteryState(G.save.masteryXp || 0).bossWhisperer,
   });
-  const dexY = y + 170;
+  const dexY = y + 152;
   ctx.strokeStyle = 'rgba(255,184,77,0.4)';
   ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(x + 16, dexY - 14); ctx.lineTo(x + w - 16, dexY - 14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 16, dexY - 12); ctx.lineTo(x + w - 16, dexY - 12); ctx.stroke();
   text(ctx, 'FISHDEX ODDS', x + 18, dexY + 2, 15.5, '#7fe0d4');
   text(ctx, spotById(G.spotId).name, x + w - 18, dexY + 2, 12, '#9fb4cc', 'right');
   text(ctx, `common ${(odds.byRarity.common * 100).toFixed(0)}% · uncommon ${(odds.byRarity.uncommon * 100).toFixed(0)}%`,
-    x + 18, dexY + 22, 12.5, '#b9c2d8');
+    x + 18, dexY + 21, 12.5, '#b9c2d8');
   ['rare', 'epic', 'legendary'].forEach((rid, i) => {
     const rar = rarityOf(rid);
     const pct = odds.byRarity[rid] * 100;
-    const ry = dexY + 40 + i * 19;
+    const ry = dexY + 38 + i * 18;
     text(ctx, rar.label, x + 18, ry, 12, rar.color);
     rr(ctx, x + 96, ry - 6, 104, 11, 5);
     ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fill();
@@ -1067,50 +1187,62 @@ function drawSidePanel(ctx, G) {
     ctx.fillStyle = rar.color; ctx.fill();
     text(ctx, `${pct.toFixed(pct < 10 ? 1 : 0)}%`, x + w - 18, ry, 13, '#f7ecd4', 'right');
   });
-  text(ctx, `top: ${odds.top[0].species.name} ${odds.top[0].pct.toFixed(0)}%`,
-    x + 18, dexY + 102, 12.5, '#ffd76b');
-  // TROPHY WALL: personal bests, graded vs species max
-  const troY = dexY + 118;
-  ctx.beginPath(); ctx.moveTo(x + 16, troY - 14); ctx.lineTo(x + w - 16, troY - 14); ctx.stroke();
+  text(ctx, `top: ${odds.top[0].species.name} ${odds.top[0].pct.toFixed(0)}% · rare+ ${odds.rarePlusPct.toFixed(0)}%`,
+    x + 18, dexY + 96, 12.5, '#ffd76b');
+  // TROPHY WALL (2 rows, no overlap)
+  const troY = dexY + 114;
+  ctx.beginPath(); ctx.moveTo(x + 16, troY - 12); ctx.lineTo(x + w - 16, troY - 12); ctx.stroke();
   text(ctx, 'TROPHY WALL', x + 18, troY + 2, 15.5, '#ffb84d');
   text(ctx, 'personal bests', x + w - 18, troY + 2, 12, '#9fb4cc', 'right');
-  const trophies = trophyWall(G.save, 3);
-  if (!trophies.length) text(ctx, 'Land a fish to start the wall.', x + 18, troY + 26, 13, '#9fb4cc');
+  const trophies = trophyWall(G.save, 2);
+  if (!trophies.length) text(ctx, 'Land a fish to start the wall.', x + 18, troY + 24, 13, '#9fb4cc');
   trophies.forEach((tr, i) => {
-    const ry = troY + 24 + i * 28;
-    drawFish(ctx, tr.species, x + 42, ry, 46, 1, G.t + i * 0.8);
-    text(ctx, tr.species.name, x + 76, ry - 6, 13.5, rarityOf(tr.rarity).color);
-    text(ctx, `${tr.kg.toFixed(1)} kg · ${tr.pctOfMax}% of max · x${tr.count}`, x + 76, ry + 10, 11.5, '#b9c2d8');
+    const ry = troY + 22 + i * 27;
+    drawFish(ctx, tr.species, x + 50, ry, 44, 1, G.t + i * 0.8);
+    text(ctx, tr.species.name, x + 84, ry - 6, 13.5, rarityOf(tr.rarity).color);
+    text(ctx, `${tr.kg.toFixed(1)} kg · ${tr.pctOfMax}% of max · x${tr.count}`, x + 84, ry + 10, 11.5, '#b9c2d8');
     pill(ctx, tr.grade, x + w - 46, ry, tr.grade === 'S' ? '#ffb84d' : '#39406b',
       tr.grade === 'S' ? '#1c1830' : '#f7ecd4', 14);
   });
-  // RIVAL LEAGUE mini table (full board + contracts on [L])
-  const leagueY = troY + 108;
-  ctx.beginPath(); ctx.moveTo(x + 16, leagueY - 14); ctx.lineTo(x + w - 16, leagueY - 14); ctx.stroke();
+  // RIVAL LEAGUE mini + rank progress + derby line
+  const leagueY = troY + 74;
+  ctx.beginPath(); ctx.moveTo(x + 16, leagueY - 12); ctx.lineTo(x + w - 16, leagueY - 12); ctx.stroke();
   text(ctx, 'RIVAL LEAGUE  [L]', x + 18, leagueY + 2, 15.5, '#ffb84d');
   leagueStandings(G.save.leaguePts || 0, G.rivals || []).slice(0, 5).forEach((r, i) => {
-    text(ctx, `${r.rank}. ${r.you ? '★ You' : r.name}`, x + 18, leagueY + 24 + i * 19, 13.5, r.you ? '#ffd76b' : '#c9d4e8');
-    text(ctx, `${r.pts} pts`, x + w - 18, leagueY + 24 + i * 19, 13, r.you ? '#ffd76b' : '#9fb4cc', 'right');
+    text(ctx, `${r.rank}. ${r.you ? '★ You' : r.name}`, x + 18, leagueY + 21 + i * 17, 13.5, r.you ? '#ffd76b' : '#c9d4e8');
+    text(ctx, `${r.pts} pts`, x + w - 18, leagueY + 21 + i * 17, 13, r.you ? '#ffd76b' : '#9fb4cc', 'right');
   });
-  rr(ctx, x + 14, y + h - 50, w - 28, 38, 10);
+  const rank = anglerRank(G.save.leaguePts || 0);
+  const rankY = leagueY + 108;
+  text(ctx, `RANK ${rank.name}`, x + 18, rankY, 13, '#7fe0d4');
+  text(ctx, rank.next ? `${rank.toNext}→${rank.next.name}` : 'MAX', x + w - 18, rankY, 11.5, '#9fb4cc', 'right');
+  rr(ctx, x + 18, rankY + 10, w - 36, 9, 4);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fill();
+  rr(ctx, x + 18, rankY + 10, Math.max(8, (w - 36) * rank.progress), 9, 4);
+  ctx.fillStyle = '#7fe0d4'; ctx.fill();
+  const derby = derbyStandings(G.save.day, G.dayStats.biggestKg, G.dayT);
+  const youRow = derby.rows.find((r) => r.you);
+  text(ctx, `DERBY #${youRow.rank}/9 · prize ${derby.prize}c · best ${G.dayStats.biggestKg.toFixed(1)}kg`,
+    x + 18, rankY + 32, 12.5, '#ffd76b');
+  rr(ctx, x + 14, y + h - 34, w - 28, 28, 10);
   ctx.fillStyle = 'rgba(255,184,77,0.18)'; ctx.fill();
   ctx.strokeStyle = 'rgba(255,184,77,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
-  text(ctx, `DAY WORTH  ${G.dayStats.worth}c`, x + w / 2, y + h - 30, 18, '#ffd76b', 'center');
+  text(ctx, `DAY WORTH  ${G.dayStats.worth}c`, x + w / 2, y + h - 19, 17, '#ffd76b', 'center');
 }
 
 function drawQuestAndPrompt(ctx, G) {
   const q = G.quest;
   const prog = questProgress(q, G.dayStats);
   const done = G.dayStats.questPaid;
-  panel(ctx, 14, 574, 470, 52, done ? 'rgba(30,70,46,0.88)' : 'rgba(16,20,42,0.85)');
-  text(ctx, done ? '★ QUEST DONE · S shop · J fishdex' : 'QUEST · S shop · J fishdex · L league', 32, 592, 13.5, done ? '#7fd08a' : '#ffb84d');
-  text(ctx, q.label, 32, 613, 16.5, '#f7ecd4');
+  panel(ctx, 14, 556, 470, 52, done ? 'rgba(30,70,46,0.88)' : 'rgba(16,20,42,0.85)');
+  text(ctx, done ? '★ QUEST DONE · S shop+lab · G sonar' : 'QUEST · S shop+lab · J fishdex · L derby · G sonar', 32, 574, 13.5, done ? '#7fd08a' : '#ffb84d');
+  text(ctx, q.label, 32, 595, 16.5, '#f7ecd4');
   const shown = q.kind === 'big' ? prog.toFixed(1) : Math.floor(prog);
-  text(ctx, `${shown}/${q.target}  •  +${q.reward}c`, 466, 602, 16, '#ffd76b', 'right');
+  text(ctx, `${shown}/${q.target}  •  +${q.reward}c`, 466, 584, 16, '#ffd76b', 'right');
   // prompt
   const prompts = {
     title: 'ENTER / CLICK — start fishing',
-    idle: 'HOLD SPACE cast • 1-6 spots • Q/W/E/R bait • L league • S shop',
+    idle: 'HOLD SPACE cast • G sonar • 1-6 spots • Q/W/E/R bait • L derby',
     charging: 'RELEASE in the green PERFECT zone!',
     casting: '…',
     waiting: 'Wait for the big dip…  (X reel in early)',
@@ -1127,8 +1259,8 @@ function drawQuestAndPrompt(ctx, G) {
   if (prompt) {
     ctx.font = '800 17px "Trebuchet MS", Verdana, sans-serif';
     const tw = ctx.measureText(prompt).width + 40;
-    panel(ctx, 786 - tw / 2, 634, tw, 38, 'rgba(16,20,42,0.88)');
-    text(ctx, prompt, 786, 654, 15.5, '#f7ecd4', 'center');
+    panel(ctx, 758 - tw / 2, 614, tw, 38, 'rgba(16,20,42,0.88)');
+    text(ctx, prompt, 758, 634, 15, '#f7ecd4', 'center');
   }
   if (G.message && G.t < G.messageUntil) {
     ctx.font = '800 24px "Trebuchet MS", Verdana, sans-serif';
@@ -1139,12 +1271,12 @@ function drawQuestAndPrompt(ctx, G) {
 }
 
 function drawJournalStrip(ctx, G) {
-  panel(ctx, 14, 684, 1252, 102);
-  text(ctx, `FISHDEX JOURNAL ${journalCount(G.save)}/24  [J]`, 32, 706, 16.5, '#ffb84d');
-  text(ctx, 'common → legendary · count under each fish', 1248, 706, 12.5, '#9fb4cc', 'right');
+  panel(ctx, 14, 696, 1252, 90);
+  text(ctx, `FISHDEX JOURNAL ${journalCount(G.save)}/24  [J]`, 32, 714, 16.5, '#ffb84d');
+  text(ctx, 'common → legendary · count under each fish', 1248, 714, 12.5, '#9fb4cc', 'right');
   SPECIES.forEach((sp, i) => {
     const cx = 52 + i * 50.5;
-    const cy = 748;
+    const cy = 754;
     const got = (G.save.journal[sp.id]?.count || 0) > 0;
     rr(ctx, cx - 23, cy - 24, 46, 48, 9);
     ctx.fillStyle = got ? 'rgba(255,184,77,0.14)' : 'rgba(255,255,255,0.04)';
@@ -1274,6 +1406,7 @@ function drawWeatherFront(ctx, G) {
 
 // COMBO: the open payout math for the fish on the line (or the streak you
 // are protecting), itemised exactly as landFish will pay it.
+
 function drawComboPanel(ctx, G) {
   const onLine = G.screen === 'fight' && G.fishOn;
   const streakNext = (G.streak || 0) + (onLine ? 1 : 0);
@@ -1283,16 +1416,23 @@ function drawComboPanel(ctx, G) {
     marketMult: onLine && G.market?.speciesId === G.fishOn.id ? G.market.mult : 1,
     hookGrade: onLine ? G.hookGrade : null,
     shoal: Boolean(G.shoal?.active),
+    masteryMult: masteryState(G.save.masteryXp || 0).masteryMult,
+    rankMult: anglerRank(G.save.leaguePts || 0).rankMult,
   });
-  panel(ctx, 14, 194, 364, 58, 'rgba(14,18,40,0.90)', 'rgba(255,184,77,0.7)');
-  text(ctx, onLine ? 'COMBO PAYOUT' : 'COMBO', 28, 209, 14.5, '#ffb84d');
-  text(ctx, `×${combo.mult.toFixed(2)} → ${combo.total}c`, 364, 210, 17, '#ffd76b', 'right');
-  text(ctx, combo.formula, 28, 232, 12.5, '#e8e2d0');
+  panel(ctx, 14, 194, 364, 74, 'rgba(14,18,40,0.90)', 'rgba(255,184,77,0.7)');
+  text(ctx, onLine ? 'COMBO PAYOUT' : 'COMBO', 28, 208, 14.5, '#ffb84d');
+  text(ctx, `×${combo.mult.toFixed(2)} → ${combo.total}c`, 364, 209, 17, '#ffd76b', 'right');
+  text(ctx, combo.formula, 28, 228, 11.5, '#e8e2d0');
+  const tide = tideAt(G.save.day, G.dayT);
+  const moon = moonPhase(G.save.day);
+  const topBlip = (G.sonar || [])[0];
+  text(ctx, `tide ${tide.label} ${tide.height >= 0 ? '+' : ''}${tide.height.toFixed(1)}m rare×${tide.rareMult.toFixed(2)} · ${moon.icon} epic×${moon.epicMult.toFixed(2)}${topBlip ? ` · sonar ${topBlip.size} ${topBlip.depthM}m` : ''}`,
+    28, 248, 11.5, '#7fe0d4');
 }
 
 function drawBaitHotbar(ctx, G) {
   BAITS.forEach((b, i) => {
-    const x = 14 + i * 118, y = 634, w = 110, h = 38;
+    const x = 14 + i * 118, y = 614, w = 110, h = 38;
     const active = G.baitId === b.id;
     const count = G.save.baits?.[b.id] ?? 0;
     rr(ctx, x, y, w, h, 9);
@@ -1306,36 +1446,168 @@ function drawBaitHotbar(ctx, G) {
   });
 }
 
+
+// SONAR scene layer: ping rings from the dock buoy + blip shadows at
+// their real depth bands, labelled by size/depth. Cast into a band to match.
+function drawSonar(ctx, G) {
+  const blips = G.sonar || [];
+  if (!blips.length) return;
+  const ox = 436, oy = 548;
+  for (let i = 0; i < 3; i++) {
+    const r = ((G.t * 90 + i * 130) % 390) + 20;
+    ctx.strokeStyle = `rgba(127,224,212,${0.30 * (1 - r / 430)})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(ox, oy, r, r * 0.34, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  // sonar buoy
+  ctx.fillStyle = '#2e7d7b';
+  ctx.beginPath(); ctx.arc(ox, oy - 6, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#7fe0d4';
+  ctx.beginPath(); ctx.arc(ox, oy - 18, 3.4 + Math.sin(G.t * 6) * 1.2, 0, Math.PI * 2); ctx.fill();
+  text(ctx, 'SONAR [G]', ox, oy + 16, 11, '#7fe0d4', 'center');
+  blips.forEach((b, i) => {
+    const bx = 612 + b.x * 348;
+    const by = 386 + b.depth * 226;
+    const col = RARITIES[b.rarityIdx].color;
+    ctx.save();
+    ctx.globalAlpha = 0.55 + 0.25 * Math.sin(G.t * 4 + i * 1.6);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(bx, by, 30 + b.rarityIdx * 7, 11 + b.rarityIdx * 2.4, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    const sp = SPECIES[Math.min(SPECIES.length - 1, 4 + b.rarityIdx * 5)];
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    drawFish(ctx, sp, bx, by, 52 + b.rarityIdx * 13, i % 2 ? 1 : -1, G.t + i, { silhouette: true });
+    ctx.restore();
+    if (i < 3) {
+      text(ctx, `${b.size} ${b.depthM}m`, bx, by - 22 - b.rarityIdx * 2, 11.5, col, 'center');
+    }
+  });
+}
+
+// SYSTEMS RIBBON: tide chart, moon, sonar, rank, derby, mastery —
+// 6 live systems in 1 strip, every number from logic.js.
+function drawSystemsRibbon(ctx, G) {
+  const y = 658, h = 34;
+  panel(ctx, 14, y, 1252, h, 'rgba(12,16,38,0.92)', 'rgba(127,224,212,0.55)');
+  const tide = tideAt(G.save.day, G.dayT);
+  const chart = tideChart(G.save.day, G.dayT, 7);
+  const moon = moonPhase(G.save.day);
+  const rank = anglerRank(G.save.leaguePts || 0);
+  const derby = derbyStandings(G.save.day, G.dayStats.biggestKg, G.dayT);
+  const youRow = derby.rows.find((r) => r.you);
+  const mast = masteryState(G.save.masteryXp || 0);
+  const topBlip = (G.sonar || [])[0];
+  const cells = [
+    [`TIDE ${tide.label} ${tide.height >= 0 ? '+' : ''}${tide.height.toFixed(1)}m`, `rare×${tide.rareMult.toFixed(2)}`, '#7fe0d4'],
+    [`${moon.icon} ${moon.name.toUpperCase()}`, `epic×${moon.epicMult.toFixed(2)}`, '#e9e4cf'],
+    [topBlip ? `SONAR ${topBlip.size} ${topBlip.depthM}m` : 'SONAR —', `${(G.sonar || []).length} blips · G ping`, '#5fb6e8'],
+    [`RANK ${rank.name.toUpperCase()}`, rank.next ? `${rank.toNext} pts → ${rank.next.name}` : 'max rank', '#7fd08a'],
+    [`DERBY #${youRow.rank}/9`, `prize ${derby.prize}c · ${G.dayStats.biggestKg.toFixed(1)}kg`, '#ffd76b'],
+    [`MASTERY Lv${mast.level}/5`, mast.next ? `${mast.toNext}xp → ${mast.next.name}` : 'tree complete', '#c792ea'],
+  ];
+  const cw = 1252 / 6;
+  cells.forEach(([a, b, col], i) => {
+    const cx = 14 + i * cw;
+    if (i > 0) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, y + 6); ctx.lineTo(cx, y + h - 6); ctx.stroke();
+    }
+    if (i === 0) {
+      // mini tide chart sparkline behind the tide cell
+      ctx.strokeStyle = 'rgba(127,224,212,0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      chart.forEach((pt, k) => {
+        const px = cx + 154 + k * 8;
+        const py = y + 17 - pt.height * 6;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+    text(ctx, a, cx + 12, y + 12, 12.5, col);
+    text(ctx, b, cx + 12, y + 26, 11, '#b9c2d8');
+  });
+}
+
+
 function drawLeague(ctx, G) {
   dim(ctx);
-  panel(ctx, 240, 100, 800, 520, 'rgba(14,18,40,0.95)');
-  text(ctx, 'RIVAL LEAGUE — LANTERN DERBY', 640, 142, 32, '#ffb84d', 'center');
-  text(ctx, `Day ${G.save.day} · ${spotById(G.spotId).name} · Market: ${G.market?.name} ×${G.market?.mult} · streak ×${G.streak || 0}`, 640, 172, 16, '#b9c2d8', 'center');
-  const fc = weatherForecast(G.save.day, G.dayT, { spotId: G.spotId, baitPower: (BAITS.find((b) => b.id === G.baitId) || BAITS[0]).power, shoal: G.shoal?.active });
-  text(ctx, `WEATHER FRONT  ${fc.map((s) => `${s.when} ${s.weather.label} rare+${s.rarePlusPct.toFixed(0)}%`).join('   →   ')}`,
-    640, 196, 14.5, '#7fe0d4', 'center');
+  panel(ctx, 150, 78, 980, 570, 'rgba(14,18,40,0.96)');
+  const rank = anglerRank(G.save.leaguePts || 0);
+  const derby = derbyStandings(G.save.day, G.dayStats.biggestKg, G.dayT);
+  text(ctx, 'LANTERN DERBY — RIVAL LEAGUE + DAILY BRACKET', 640, 112, 27, '#ffb84d', 'center');
+  const tide = tideAt(G.save.day, G.dayT);
+  const moon = moonPhase(G.save.day);
+  text(ctx, `Day ${G.save.day} · ${spotById(G.spotId).name} · tide ${tide.label} rare×${tide.rareMult.toFixed(2)} · ${moon.icon} ${moon.name} epic×${moon.epicMult.toFixed(2)} · market ${G.market?.name} ×${G.market?.mult}`,
+    640, 138, 14.5, '#7fe0d4', 'center');
+  // left: rival league
+  text(ctx, 'RIVAL LEAGUE', 400, 166, 17, '#ffb84d', 'center');
   leagueStandings(G.save.leaguePts || 0, G.rivals || []).forEach((r, i) => {
-    const y = 232 + i * 46;
-    rr(ctx, 300, y - 22, 680, 44, 11);
+    const y = 196 + i * 42;
+    rr(ctx, 196, y - 19, 408, 38, 10);
     ctx.fillStyle = r.you ? 'rgba(255,184,77,0.22)' : 'rgba(255,255,255,0.05)';
     ctx.fill();
     ctx.strokeStyle = r.you ? '#ffb84d' : 'rgba(150,165,190,0.35)';
     ctx.lineWidth = r.you ? 2.4 : 1.4;
     ctx.stroke();
-    text(ctx, `#${r.rank}`, 336, y, 22, r.you ? '#ffd76b' : '#9fb4cc', 'center');
-    text(ctx, r.you ? '★ You — Emberwick Angler' : r.name, 386, y, 20, r.you ? '#ffd76b' : '#f7ecd4');
-    text(ctx, `${r.pts} pts`, 946, y, 20, r.you ? '#ffd76b' : '#c9d4e8', 'right');
+    text(ctx, `#${r.rank}`, 226, y, 19, r.you ? '#ffd76b' : '#9fb4cc', 'center');
+    text(ctx, r.you ? '★ You — Emberwick Angler' : r.name, 256, y, 17, r.you ? '#ffd76b' : '#f7ecd4');
+    text(ctx, `${r.pts} pts`, 586, y, 17, r.you ? '#ffd76b' : '#c9d4e8', 'right');
   });
+  // rank ladder under league
+  text(ctx, `ANGLER RANK — ${rank.name} (${rank.perk})`, 400, 462, 15.5, '#7fe0d4', 'center');
+  RANKS.forEach((rk, i) => {
+    const cx = 232 + i * 56;
+    const got = i <= rank.index;
+    ctx.fillStyle = got ? '#7fe0d4' : '#39406b';
+    ctx.beginPath(); ctx.arc(cx, 490, 13, 0, Math.PI * 2); ctx.fill();
+    text(ctx, `${i + 1}`, cx, 491, 12, got ? '#1c1830' : '#9fb4cc', 'center');
+    if (i < RANKS.length - 1) {
+      ctx.strokeStyle = i < rank.index ? '#7fe0d4' : 'rgba(150,165,190,0.4)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx + 14, 490); ctx.lineTo(cx + 42, 490); ctx.stroke();
+    }
+  });
+  text(ctx, rank.next ? `${G.save.leaguePts} pts · ${rank.toNext} pts to ${rank.next.name} (${rank.next.perk})` : `${G.save.leaguePts} pts · top of the ladder`,
+    400, 518, 13.5, '#b9c2d8', 'center');
   const trophies = trophyWall(G.save, 3);
   if (trophies.length) {
-    text(ctx, `TROPHY WALL  ${trophies.map((t) => `${t.grade} ${t.species.name} ${t.kg.toFixed(1)}kg`).join('   ·   ')}`,
-      640, 492, 15, '#ffd76b', 'center');
+    text(ctx, `TROPHY WALL  ${trophies.map((t) => `${t.grade} ${t.species.name} ${t.kg.toFixed(1)}kg`).join('  ·  ')}`,
+      400, 546, 12.5, '#ffd76b', 'center');
   }
-  text(ctx, 'DAY CONTRACTS', 640, 522, 16, '#ffb84d', 'center');
+  // right: derby bracket 9 entrants, biggest fish wins prize
+  text(ctx, `DAILY DERBY — biggest fish wins ${derby.prize}c`, 878, 166, 17, '#ffd76b', 'center');
+  derby.rows.forEach((r, i) => {
+    const y = 192 + i * 34;
+    rr(ctx, 636, y - 15, 484, 30, 9);
+    ctx.fillStyle = r.you ? 'rgba(255,215,107,0.24)' : i === 0 ? 'rgba(255,184,77,0.14)' : 'rgba(255,255,255,0.05)';
+    ctx.fill();
+    ctx.strokeStyle = r.you ? '#ffd76b' : 'rgba(150,165,190,0.32)';
+    ctx.lineWidth = r.you ? 2.2 : 1.2;
+    ctx.stroke();
+    text(ctx, `#${r.rank}`, 664, y, 15, r.you ? '#ffd76b' : '#9fb4cc', 'center');
+    ctx.fillStyle = r.color || '#c9d4e8';
+    ctx.beginPath(); ctx.arc(692, y, 6, 0, Math.PI * 2); ctx.fill();
+    text(ctx, r.you ? '★ You' : r.name, 708, y, 15.5, r.you ? '#ffd76b' : '#f7ecd4');
+    // kg bar vs leader
+    const lead = Math.max(0.1, derby.rows[0].kg);
+    rr(ctx, 856, y - 6, 150, 11, 5);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)'; ctx.fill();
+    rr(ctx, 856, y - 6, Math.max(5, 150 * (r.kg / lead)), 11, 5);
+    ctx.fillStyle = r.you ? '#ffd76b' : '#5fb6e8'; ctx.fill();
+    text(ctx, `${r.kg.toFixed(1)} kg`, 1102, y, 15, r.you ? '#ffd76b' : '#c9d4e8', 'right');
+  });
+  text(ctx, `derby wins: ${G.save.derbyWins || 0} · rivals grow through the day — land a monster before dusk`,
+    878, 518, 13, '#b9c2d8', 'center');
+  // contracts bottom
+  text(ctx, 'DAY CONTRACTS', 640, 582, 15, '#ffb84d', 'center');
   (G.contracts || []).forEach((c, i) => {
     const prog = Math.min(contractProgress(c, G.dayStats, G.streak || 0), c.target);
-    text(ctx, `${prog >= c.target ? '✓' : '○'} ${c.label}  ${prog}/${c.target}  +${c.reward}c`, 640, 546 + i * 21, 14.5,
-      prog >= c.target ? '#7fd08a' : '#e8e2d0', 'center');
+    text(ctx, `${prog >= c.target ? '✓' : '○'} ${c.label} ${prog}/${c.target} +${c.reward}c`,
+      330 + i * 310, 608, 14, prog >= c.target ? '#7fd08a' : '#e8e2d0', 'center');
   });
 }
 
@@ -1347,7 +1619,7 @@ function dim(ctx) {
 
 function drawTitle(ctx, G) {
   dim(ctx);
-  panel(ctx, 300, 118, 680, 430, 'rgba(14,18,40,0.92)');
+  panel(ctx, 300, 96, 680, 470, 'rgba(14,18,40,0.92)');
   text(ctx, 'EMBERWICK', 640, 182, 64, '#ffb84d', 'center');
   text(ctx, 'A N G L E R', 640, 232, 34, '#f7ecd4', 'center');
   text(ctx, 'Cast by lantern light. Fight the line, not the fish.', 640, 272, 17, '#b9c2d8', 'center');
@@ -1357,8 +1629,9 @@ function drawTitle(ctx, G) {
     ['HOLD / RELEASE', 'reel the tension, ease off in the red'],
     ['← → lean', 'counter the surge or the line snaps'],
     ['1-6 spots • Q/W/E/R bait', '6 spots, 4 baits, shoal rushes'],
+    ['G sonar • tide + moon', 'ping blips, cast their depth band'],
+    ['L derby • S shop + bait lab', '9-entrant bracket, craft boss bait'],
     ['WEATHER FRONT strip', 'next 3 fronts, exact rare+ odds'],
-    ['L league • S shop • J fishdex', 'rivals • trophy wall • combo math'],
   ];
   rows.forEach(([a, b], i) => {
     const y = 302 + i * 29;
@@ -1379,48 +1652,81 @@ function drawTitle(ctx, G) {
 
 function drawShop(ctx, G) {
   dim(ctx);
-  panel(ctx, 190, 110, 900, 480, 'rgba(14,18,40,0.95)');
-  text(ctx, 'EMBERWICK TACKLE SHOP', 640, 152, 34, '#ffb84d', 'center');
-  text(ctx, `COINS ${G.save.coins}c   •   day worth banks at dusk   •   press 1 / 2 / 3 or click a card`, 640, 188, 16, '#b9c2d8', 'center');
+  panel(ctx, 150, 84, 980, 566, 'rgba(14,18,40,0.96)');
+  text(ctx, 'EMBERWICK TACKLE SHOP + BAIT LAB', 640, 120, 32, '#ffb84d', 'center');
+  text(ctx, `COINS ${G.save.coins}c   •   day worth banks at dusk   •   1/2/3 gear · 4-7 restock · 8/9/0 craft`, 640, 150, 15.5, '#b9c2d8', 'center');
   const kinds = [['rod', 'ROD — cast range', '1'], ['line', 'LINE — tension limit', '2'], ['bait', 'BAIT — rare odds', '3']];
   kinds.forEach(([kind, label, key], col) => {
-    const x = 222 + col * 292;
+    const x = 196 + col * 308;
     const tier = G.save.tiers[kind];
     const next = tier + 1 < SHOP[kind].length ? SHOP[kind][tier + 1] : null;
-    panel(ctx, x, 216, 268, 300, 'rgba(255,255,255,0.05)', next && G.save.coins >= next.cost ? '#7fd08a' : 'rgba(150,165,190,0.4)');
-    text(ctx, label, x + 134, 244, 17, '#f7ecd4', 'center');
+    panel(ctx, x, 172, 284, 252, 'rgba(255,255,255,0.05)', next && G.save.coins >= next.cost ? '#7fd08a' : 'rgba(150,165,190,0.4)');
+    text(ctx, label, x + 142, 198, 17, '#f7ecd4', 'center');
     for (let p = 0; p < 5; p++) {
       ctx.fillStyle = p <= tier ? '#ffb84d' : '#39406b';
-      ctx.beginPath(); ctx.arc(x + 74 + p * 30, 276, 9, 0, Math.PI * 2); ctx.fill();
-      text(ctx, `${p + 1}`, x + 74 + p * 30, 277, 11, p <= tier ? '#1c1830' : '#9fb4cc', 'center');
+      ctx.beginPath(); ctx.arc(x + 82 + p * 30, 228, 9, 0, Math.PI * 2); ctx.fill();
+      text(ctx, `${p + 1}`, x + 82 + p * 30, 229, 11, p <= tier ? '#1c1830' : '#9fb4cc', 'center');
     }
-    text(ctx, 'NOW', x + 134, 308, 12, '#9fb4cc', 'center');
-    text(ctx, SHOP[kind][tier].name, x + 134, 334, 19, '#ffd76b', 'center');
-    text(ctx, SHOP[kind][tier].note, x + 134, 360, 14, '#b9c2d8', 'center');
+    text(ctx, 'NOW', x + 142, 256, 12, '#9fb4cc', 'center');
+    text(ctx, SHOP[kind][tier].name, x + 142, 280, 19, '#ffd76b', 'center');
+    text(ctx, SHOP[kind][tier].note, x + 142, 304, 14, '#b9c2d8', 'center');
     if (next) {
-      text(ctx, 'NEXT', x + 134, 396, 12, '#9fb4cc', 'center');
-      text(ctx, next.name, x + 134, 422, 18, '#7fd08a', 'center');
-      text(ctx, next.note, x + 134, 446, 14, '#b9c2d8', 'center');
-      pill(ctx, `[${key}] BUY — ${next.cost}c`, x + 134 - 78, 484, G.save.coins >= next.cost ? '#ffb84d' : '#39406b',
+      text(ctx, 'NEXT', x + 142, 334, 12, '#9fb4cc', 'center');
+      text(ctx, next.name, x + 142, 358, 18, '#7fd08a', 'center');
+      text(ctx, next.note, x + 142, 380, 14, '#b9c2d8', 'center');
+      pill(ctx, `[${key}] BUY — ${next.cost}c`, x + 142 - 78, 406, G.save.coins >= next.cost ? '#ffb84d' : '#39406b',
         G.save.coins >= next.cost ? '#1c1830' : '#9fb4cc', 16);
     } else {
-      pill(ctx, '★ MAX TIER ★', x + 134 - 70, 440, '#ffb84d', '#1c1830', 16);
+      pill(ctx, '★ MAX TIER ★', x + 142 - 70, 386, '#ffb84d', '#1c1830', 16);
     }
   });
-  text(ctx, 'BAIT RESTOCK +5:', 250, 540, 14, '#ffb84d');
+  text(ctx, 'BAIT RESTOCK +5:', 196, 452, 14, '#ffb84d');
   BAITS.forEach((b, i) => {
-    pill(ctx, `[${4 + i}] ${b.name} ×${G.save.baits?.[b.id] ?? 0} · ${b.cost * 5}c`, 352 + i * 164, 540, '#2e7d7b', '#f7ecd4', 11.5);
+    pill(ctx, `[${4 + i}] ${b.name} ×${G.save.baits?.[b.id] ?? 0} · ${b.cost * 5}c`, 330 + i * 196, 452, '#2e7d7b', '#f7ecd4', 12);
   });
-  text(ctx, 'S / ESC — back to the dock', 640, 572, 15, '#9fb4cc', 'center');
+  // BAIT LAB: craft better bait from cheaper bait
+  text(ctx, '⚗ BAIT LAB — craft, don\'t buy:', 196, 492, 15, '#7fe0d4');
+  RECIPES.forEach((r, i) => {
+    const ok = canCraft(G.save, r);
+    const x = 196 + i * 308;
+    rr(ctx, x, 506, 284, 52, 10);
+    ctx.fillStyle = ok ? 'rgba(46,125,123,0.35)' : 'rgba(255,255,255,0.05)';
+    ctx.fill();
+    ctx.strokeStyle = ok ? '#7fe0d4' : 'rgba(150,165,190,0.35)';
+    ctx.lineWidth = ok ? 2.2 : 1.3;
+    ctx.stroke();
+    text(ctx, `[${r.key}] ${r.label}`, x + 142, 524, 13.5, ok ? '#d8fff4' : '#9fb4cc', 'center');
+    text(ctx, ok ? `${r.note} — ready to craft` : `${r.note} — need more bait`, x + 142, 544, 12, ok ? '#7fd08a' : '#7e90ac', 'center');
+  });
+  // ROD MASTERY TREE
+  const mast = masteryState(G.save.masteryXp || 0);
+  text(ctx, `ROD MASTERY Lv${mast.level}/5 · ${mast.xp}xp${mast.next ? ` · ${mast.toNext}xp to ${mast.next.name}` : ' · tree complete'}`,
+    640, 584, 15, '#c792ea', 'center');
+  MASTERY_NODES.forEach((node, i) => {
+    const cx = 300 + i * 170;
+    const got = mast.xp >= node.xp;
+    ctx.fillStyle = got ? '#c792ea' : '#39406b';
+    ctx.beginPath(); ctx.arc(cx, 612, 14, 0, Math.PI * 2); ctx.fill();
+    text(ctx, got ? '✓' : `${node.xp}`, cx, 613, got ? 14 : 10.5, got ? '#1c1830' : '#9fb4cc', 'center');
+    if (i < MASTERY_NODES.length - 1) {
+      ctx.strokeStyle = mast.xp >= MASTERY_NODES[i + 1].xp ? '#c792ea' : 'rgba(150,165,190,0.4)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx + 15, 612); ctx.lineTo(cx + 155, 612); ctx.stroke();
+    }
+    text(ctx, node.name, cx, 636, 12.5, got ? '#e8d8fc' : '#9fb4cc', 'center');
+  });
+  text(ctx, 'S / ESC — back to the dock', 1084, 636, 13, '#9fb4cc', 'right');
 }
 
 function drawJournal(ctx, G) {
   dim(ctx);
   panel(ctx, 120, 84, 1040, 540, 'rgba(14,18,40,0.95)');
   text(ctx, `SPECIES JOURNAL — ${journalCount(G.save)}/24 LOGGED`, 640, 124, 30, '#ffb84d', 'center');
-  const odds = poolOdds({ phase: G.phase.id, weather: G.weather.id, baitPower: (BAITS.find((b) => b.id === G.baitId) || BAITS[0]).power, depth: spotById(G.spotId).depth, spotId: G.spotId, shoal: G.shoal?.active });
-  text(ctx, `At ${spotById(G.spotId).name} now: rare ${(odds.byRarity.rare * 100).toFixed(0)}% · epic ${(odds.byRarity.epic * 100).toFixed(1)}% · legendary ${odds.legendaryPct.toFixed(1)}% — front, bait + long casts move these.`,
-    640, 154, 15, '#b9c2d8', 'center');
+  const odds = poolOdds({ phase: G.phase.id, weather: G.weather.id, baitPower: (BAITS.find((b) => b.id === G.baitId) || BAITS[0]).power, depth: spotById(G.spotId).depth, spotId: G.spotId, shoal: G.shoal?.active, tideMult: tideAt(G.save.day, G.dayT).rareMult, moonMult: moonPhase(G.save.day).epicMult, sonarMatch: Boolean(G.sonarHit) });
+  const tideJ = tideAt(G.save.day, G.dayT);
+  const moonJ = moonPhase(G.save.day);
+  text(ctx, `At ${spotById(G.spotId).name}: rare ${(odds.byRarity.rare * 100).toFixed(0)}% · epic ${(odds.byRarity.epic * 100).toFixed(1)}% · legendary ${odds.legendaryPct.toFixed(1)}% — tide ${tideJ.label} rare×${tideJ.rareMult.toFixed(2)}, ${moonJ.icon} epic×${moonJ.epicMult.toFixed(2)}, sonar match rare×1.45.`,
+    640, 154, 14, '#b9c2d8', 'center');
   SPECIES.forEach((sp, i) => {
     const col = i % 6, row = Math.floor(i / 6);
     const x = 148 + col * 166, y = 176 + row * 108;
@@ -1436,7 +1742,7 @@ function drawJournal(ctx, G) {
     text(ctx, got ? `${rarityOf(sp.rarity).label} • x${j.count} • best ${j.bestKg.toFixed(1)}kg`
       : `${rarityOf(sp.rarity).label} • ${sp.phase}/${sp.weather}`, x + 77, y + 86, 11.5, '#9fb4cc', 'center');
   });
-  text(ctx, 'J / ESC — back to the dock', 640, 600, 15, '#9fb4cc', 'center');
+  text(ctx, 'J / ESC — back to the dock', 640, 614, 15, '#9fb4cc', 'center');
 }
 
 function drawCaught(ctx, G) {
@@ -1451,16 +1757,20 @@ function drawCaught(ctx, G) {
   text(ctx, `${rar.label}  •  ${'★'.repeat(rar.stars)}${'☆'.repeat(5 - rar.stars)}  •  ${kg.toFixed(1)} kg  •  ${value}c`, 640, 434, 19, '#f7ecd4', 'center');
   text(ctx, sp.blurb, 640, 466, 15.5, '#b9c2d8', 'center');
   if (combo) {
-    text(ctx, `COMBO ${combo.formula}  =  ×${combo.mult.toFixed(2)} → ${combo.total}c`, 640, 490, 15.5, '#7fe0d4', 'center');
+    const line = `COMBO ${combo.formula}  =  ×${combo.mult.toFixed(2)} → ${combo.total}c`;
+    text(ctx, line, 640, 490, line.length > 72 ? 13 : 15.5, '#7fe0d4', 'center');
   }
-  if (isNew) pill(ctx, '★ NEW SPECIES LOGGED ★', 640 - 118, 518, '#ffb84d', '#1c1830', 16);
-  else if (isPersonalBest) pill(ctx, '★ PERSONAL BEST — TROPHY WALL ★', 640 - 148, 518, '#ffb84d', '#1c1830', 16);
+  const derbyC = derbyStandings(G.save.day, G.dayStats.biggestKg, G.dayT);
+  text(ctx, `+${G.lastXpGain || 0} mastery xp · derby #${derbyC.rows.find((r) => r.you).rank}/9 (prize ${derbyC.prize}c) · rank ${anglerRank(G.save.leaguePts || 0).name}`,
+    640, 512, 13.5, '#c792ea', 'center');
+  if (isNew) pill(ctx, '★ NEW SPECIES LOGGED ★', 640 - 118, 534, '#ffb84d', '#1c1830', 16);
+  else if (isPersonalBest) pill(ctx, '★ PERSONAL BEST — TROPHY WALL ★', 640 - 148, 534, '#ffb84d', '#1c1830', 16);
   text(ctx, `CAUGHT TODAY ${G.dayStats.caught}   •   DAY WORTH ${G.dayStats.worth}c`, 640, 546, 16, '#ffd76b', 'center');
 }
 
 function drawDayEnd(ctx, G) {
   dim(ctx);
-  panel(ctx, 360, 150, 560, 420, 'rgba(14,18,40,0.95)');
+  panel(ctx, 360, 120, 560, 500, 'rgba(14,18,40,0.95)');
   text(ctx, `DAY ${G.save.day - 1} — LANTERNS OUT`, 640, 204, 32, '#ffb84d', 'center');
   const rows = [
     ['Fish caught', `${G.lastDay?.caught ?? 0}`],
@@ -1469,19 +1779,22 @@ function drawDayEnd(ctx, G) {
     ['Species today', `${G.lastDay?.species ?? 0}`],
     ['Coins now', `${G.save.coins}c`],
     ['Journal', `${journalCount(G.save)}/24`],
+    ['Derby', G.derbyResult ? `#${G.derbyResult.rows.find((r) => r.you).rank}/9 · prize ${G.derbyResult.prize}c` : '—'],
+    ['Rank / Mastery', `${anglerRank(G.save.leaguePts || 0).name} · Lv${masteryState(G.save.masteryXp || 0).level}`],
   ];
   rows.forEach(([a, b], i) => {
     const y = 256 + i * 40;
     text(ctx, a, 440, y, 18, '#b9c2d8');
     text(ctx, b, 840, y, 20, '#f7ecd4', 'right');
   });
-  pill(ctx, `▶ ENTER — DAY ${G.save.day}`, 640 - 104, 522, '#ffb84d', '#1c1830', 18);
+  pill(ctx, `▶ ENTER — DAY ${G.save.day}`, 640 - 104, 588, '#ffb84d', '#1c1830', 18);
 }
 
 export function draw(ctx, G) {
   const pal = PALETTES[G.phase.id] || PALETTES.dusk;
   drawSky(ctx, G, pal);
   drawWater(ctx, G, pal);
+  drawSonar(ctx, G);
   const mouth = drawFightFish(ctx, G);
   const tip = drawDockAndFisher(ctx, G);
   if (G.screen === 'fight' || G.screen === 'waiting' || G.screen === 'bite' || G.screen === 'casting') {
@@ -1496,6 +1809,7 @@ export function draw(ctx, G) {
   drawBaitHotbar(ctx, G);
   drawSidePanel(ctx, G);
   drawQuestAndPrompt(ctx, G);
+  drawSystemsRibbon(ctx, G);
   drawJournalStrip(ctx, G);
   if (G.screen === 'title') drawTitle(ctx, G);
   else if (G.screen === 'shop') drawShop(ctx, G);
