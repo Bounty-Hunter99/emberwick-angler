@@ -5,11 +5,11 @@
 
 import { BAITS, CONTRACTS, PHASES, QUESTS, RARITIES, RIVALS, SHOP, SPECIES, SPOTS, WEATHERS } from '../game/src/data.js';
 import {
-  advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, contractProgress, createFight,
+  advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, comboBreakdown, contractProgress, createFight,
   dayClock, depthLabel, endDay, freshDayStats, freshLeague, freshSave, gearPower, hookGrade, hookWindow,
-  journalCount, leaguePointsFor, leagueStandings, marketForDay, mulberry32, nextTier, phaseAt, questDone, questForDay,
-  questProgress, rarityRank, recordCatch, restockBait, rollCatch, rollSpecies, sanitizeSave, shoalState, spotById,
-  speciesWeight, stepFight, streakMultiplier, useBait, weatherForDay,
+  frontSchedule, hookMultiplier, journalCount, leaguePointsFor, leagueStandings, marketForDay, mulberry32, nextTier, phaseAt, poolOdds, questDone, questForDay,
+  questProgress, rarityRank, recordCatch, restockBait, rollCatch, rollSpecies, sanitizeSave, shoalState, spotById, trophyGrade, trophyWall,
+  speciesWeight, stepFight, streakMultiplier, useBait, weatherAt, weatherForDay, weatherForecast,
 } from '../game/src/logic.js';
 
 let checks = 0;
@@ -306,5 +306,69 @@ assert(streakMultiplier(0) === 1 && streakMultiplier(4) === 2 && streakMultiplie
   for (let i = 0; i < 60; i++) { stepFight(a, { reeling: true, lean: a.dir }, 1 / 60, mulberry32(i)); stepFight(b, { reeling: true, lean: b.dir, brace: true }, 1 / 60, mulberry32(i)); }
   assert(b.tension < a.tension, `brace cuts surge tension (${a.tension.toFixed(1)} -> ${b.tension.toFixed(1)})`);
 }
+
+// --- v3 systems: weather front, fishdex odds, trophy wall, combo math ---
+{
+  const sched = frontSchedule(4);
+  assert(sched.length === 8, 'front has 8 segments');
+  assert(sched.every((s, i) => i === 0 || s.weather.id !== sched[i - 1].weather.id), 'front never repeats weather back-to-back');
+  assert(sched[0].clock === '06:00' && sched[7].clock === '20:00', 'front clocks 06:00..20:00');
+  assert(weatherAt(4, 0.76).id === 'ember', 'day4 dusk front is ember wind (cover)');
+  assert(weatherAt(1, 0.01).id === frontSchedule(1)[0].weather.id, 'weatherAt matches schedule');
+  const seenFront = new Set();
+  for (let d = 1; d <= 12; d++) for (const s of frontSchedule(d)) seenFront.add(s.weather.id);
+  assert(seenFront.size === 4, 'all 4 weathers roll through fronts');
+  const fc = weatherForecast(4, 0.76, { spotId: 'lantern-deep', baitPower: 2.6, shoal: true });
+  assert(fc.length === 3 && fc[0].when === 'NOW', 'forecast shows now + next 2');
+  assert(fc[0].weather.id === 'ember' && fc[0].phase.id === 'dusk', 'forecast now = ember dusk');
+  assert(fc.every((s) => s.rarePlusPct > 0 && s.rarePlusPct < 90), 'forecast rare+ odds sane');
+  assert(fc.every((s) => s.legendaryPct >= 0 && s.legendaryPct < 12), 'forecast legendary odds sane');
+  assert(fc.every((s) => SPECIES.some((sp) => sp.id === s.topSpecies.id) && s.topPct > 0), 'forecast top species real');
+  const fcLate = weatherForecast(4, 0.97, { spotId: 'lantern-pier', baitPower: 1 });
+  assert(fcLate[2].dayOffset === 1, 'forecast wraps into tomorrow');
+  // fishdex odds are the exact bite pool: shares sum to 1, match a big roll
+  const ctx = { phase: 'dusk', weather: 'ember', baitPower: 2.6, depth: 0.85, spotId: 'lantern-deep', shoal: true };
+  const odds = poolOdds(ctx);
+  const sum = Object.values(odds.byRarity).reduce((a, b) => a + b, 0);
+  assert(Math.abs(sum - 1) < 1e-9, 'fishdex rarity shares sum to 1');
+  assert(odds.rarePlusPct > 40, `deep ember dusk rare+ rich (${odds.rarePlusPct.toFixed(1)}%)`);
+  const shallow = poolOdds({ phase: 'day', weather: 'clear', baitPower: 1, depth: 0.25, spotId: 'reed-shallows' });
+  assert(odds.rarePlusPct > shallow.rarePlusPct * 2.5, 'fishdex: deep spot beats shallows');
+  assert(odds.legendaryPct > shallow.legendaryPct * 3, 'fishdex: legendary odds move');
+  assert(odds.top.length === 4 && odds.top[0].pct >= odds.top[3].pct, 'fishdex top species ranked');
+  const rngOdds = mulberry32(123);
+  let rareHits = 0;
+  const N = 40000;
+  for (let i = 0; i < N; i++) if (rarityRank(rollSpecies(rngOdds, ctx).rarity) >= 2) rareHits++;
+  assert(Math.abs(rareHits / N * 100 - odds.rarePlusPct) < 2.2,
+    `fishdex odds match rolled pool (${(rareHits / N * 100).toFixed(1)} vs ${odds.rarePlusPct.toFixed(1)})`);
+  // trophy wall
+  const save = freshSave();
+  assert(trophyWall(save).length === 0, 'trophy wall starts empty');
+  const stats = freshDayStats();
+  const koi = SPECIES.find((s) => s.id === 'old-emberwick');
+  const phoenix = SPECIES.find((s) => s.id === 'phoenix-trout');
+  const first = recordCatch(save, stats, koi, { kg: 16.9, value: 2000 });
+  assert(first.isPersonalBest && first.prevBestKg === 0, 'first boss is a personal best');
+  const smaller = recordCatch(save, stats, koi, { kg: 11.0, value: 1300 });
+  assert(!smaller.isPersonalBest && smaller.prevBestKg === 16.9, 'smaller boss is not a PB');
+  recordCatch(save, stats, phoenix, { kg: 7.1, value: 512 });
+  const wall = trophyWall(save, 3);
+  assert(wall.length === 2 && wall[0].species.id === 'old-emberwick', 'trophy wall sorted by kg');
+  assert(wall[0].grade === 'A' && wall[0].pctOfMax === 92, `trophy grade/pct (${wall[0].grade} ${wall[0].pctOfMax}%)`);
+  assert(trophyGrade(koi, 18.4) === 'S' && trophyGrade(koi, 9.5) === 'C', 'trophy grades S..C');
+  assert(wall[0].count === 2, 'trophy count tracked');
+  // combo math itemised + exact
+  const combo = comboBreakdown({ baseValue: 2140, streak: 5, hookGrade: 'PERFECT HOOK', shoal: true });
+  assert(combo.streakMult === 2.25 && combo.hookMult === 1.25 && combo.shoalMult === 1.15, 'combo parts');
+  assert(combo.total === Math.round(2140 * 2.25 * 1.25 * 1.15), 'combo total exact');
+  assert(combo.formula.includes('2140c') && combo.formula.includes('streak') && combo.formula.includes('hook'), 'combo formula open');
+  const plain = comboBreakdown({ baseValue: 100, streak: 0 });
+  assert(plain.mult === 1 && plain.total === 100 && plain.lines.length === 2, 'plain combo is x1');
+  const market = comboBreakdown({ baseValue: 200, streak: 4, marketMult: 1.86, hookGrade: 'HOOKED' });
+  assert(market.total === Math.round(200 * 2 * 1.86 * 1.10), 'market+hook combo exact');
+  assert(hookMultiplier('PERFECT HOOK') > hookMultiplier('HOOKED') && hookMultiplier('BARELY HOOKED') === 1, 'hook multipliers ordered');
+}
+console.log(`emberwick v3 systems: front/forecast/fishdex/trophy/combo covered`);
 console.log(`emberwick logic tests: ${checks - failures}/${checks} passed`);
 process.exit(failures ? 1 : 0);

@@ -266,6 +266,8 @@ export function recordCatch(save, dayStats, sp, caught) {
   save.totalCaught += 1;
   const j = save.journal[sp.id] || { count: 0, bestKg: 0 };
   const isNew = j.count === 0;
+  const isPersonalBest = caught.kg > (j.bestKg || 0);
+  const prevBestKg = j.bestKg || 0;
   j.count += 1;
   j.bestKg = Math.max(j.bestKg, caught.kg);
   save.journal[sp.id] = j;
@@ -279,7 +281,7 @@ export function recordCatch(save, dayStats, sp, caught) {
   if (rank >= 4) dayStats.legendary += 1;
   dayStats.log.unshift({ speciesId: sp.id, kg: caught.kg, value: caught.value });
   dayStats.log = dayStats.log.slice(0, 8);
-  return { isNew };
+  return { isNew, isPersonalBest, prevBestKg };
 }
 
 export function freshDayStats() {
@@ -358,3 +360,141 @@ export function restockBait(save, baitId, n = 5) {
   return { ok: true, bait };
 }
 export { DAY_SECONDS };
+
+// ---- v3: weather front forecast, fishdex odds, trophy wall, combo math ----
+// The day is split into 8 front segments (06:00..22:00, 2h each). Weather is
+// no longer fixed all day: a front rolls through, and the forecast strip
+// shows the next 3 segments with the real rare+/legendary odds each one
+// gives at your current spot + bait, computed from the same speciesWeight
+// pool the bite roll uses. Planning a cast around the front is real play.
+export const FRONT_SEGMENTS = 8;
+export function frontSchedule(day) {
+  const rng = mulberry32(day * 7919 + 17);
+  const out = [];
+  let prev = -1;
+  for (let i = 0; i < FRONT_SEGMENTS; i++) {
+    let idx = Math.floor(rng() * WEATHERS.length) % WEATHERS.length;
+    if (idx === prev) idx = (idx + 1 + Math.floor(rng() * 2)) % WEATHERS.length;
+    prev = idx;
+    const from = i / FRONT_SEGMENTS;
+    out.push({
+      index: i,
+      from,
+      to: (i + 1) / FRONT_SEGMENTS,
+      clock: dayClock(from),
+      weather: WEATHERS[idx],
+      phase: phaseAt(Math.min(0.999, from + 0.001)),
+    });
+  }
+  return out;
+}
+export function weatherAt(day, dayT) {
+  const seg = frontSchedule(day)[clamp(Math.floor(clamp(dayT, 0, 0.999) * FRONT_SEGMENTS), 0, FRONT_SEGMENTS - 1)];
+  return seg.weather;
+}
+// Exact bite-pool odds for a context: per-rarity %, rare+ %, legendary %,
+// and the top species by weight. This is the fishdex the cover shows.
+export function poolOdds(ctx = {}) {
+  const weights = SPECIES.map((sp) => speciesWeight(sp, ctx));
+  const total = weights.reduce((s, w) => s + w, 0) || 1;
+  const byRarity = {};
+  for (const r of RARITIES) byRarity[r.id] = 0;
+  SPECIES.forEach((sp, i) => { byRarity[sp.rarity] += weights[i] / total; });
+  const ranked = SPECIES.map((sp, i) => ({ species: sp, pct: (weights[i] / total) * 100 }))
+    .sort((a, b) => b.pct - a.pct);
+  return {
+    byRarity,
+    rarePlusPct: (byRarity.rare + byRarity.epic + byRarity.legendary) * 100,
+    epicPlusPct: (byRarity.epic + byRarity.legendary) * 100,
+    legendaryPct: byRarity.legendary * 100,
+    top: ranked.slice(0, 4),
+    total,
+  };
+}
+// Next 3 front segments from now (wrapping into tomorrow), each priced with
+// the odds it will actually give at ctx.spotId / ctx.baitPower / ctx.depth.
+export function weatherForecast(day, dayT, ctx = {}) {
+  const sched = frontSchedule(day);
+  const cur = clamp(Math.floor(clamp(dayT, 0, 0.999) * FRONT_SEGMENTS), 0, FRONT_SEGMENTS - 1);
+  const out = [];
+  for (let k = 0; k < 3; k++) {
+    const abs = cur + k;
+    const segDay = day + Math.floor(abs / FRONT_SEGMENTS);
+    const seg = (segDay === day ? sched : frontSchedule(segDay))[abs % FRONT_SEGMENTS];
+    const odds = poolOdds({
+      phase: seg.phase.id,
+      weather: seg.weather.id,
+      baitPower: ctx.baitPower ?? 1,
+      depth: ctx.depth ?? spotById(ctx.spotId).depth,
+      spotId: ctx.spotId,
+      shoal: k === 0 ? Boolean(ctx.shoal) : false,
+    });
+    out.push({
+      when: k === 0 ? 'NOW' : seg.clock,
+      clock: seg.clock,
+      dayOffset: segDay - day,
+      weather: seg.weather,
+      phase: seg.phase,
+      rarePlusPct: odds.rarePlusPct,
+      legendaryPct: odds.legendaryPct,
+      topSpecies: odds.top[0].species,
+      topPct: odds.top[0].pct,
+    });
+  }
+  return out;
+}
+// Trophy wall: personal bests from the journal, graded against each
+// species' max kg (S >= 92% of max, A >= 78%, B >= 60%, else C).
+export function trophyGrade(sp, kg) {
+  const frac = kg / sp.kg[1];
+  return frac >= 0.92 ? 'S' : frac >= 0.78 ? 'A' : frac >= 0.60 ? 'B' : 'C';
+}
+export function trophyWall(save, limit = 5) {
+  return SPECIES
+    .filter((sp) => (save.journal[sp.id]?.count || 0) > 0)
+    .map((sp) => {
+      const j = save.journal[sp.id];
+      return {
+        species: sp,
+        kg: j.bestKg,
+        count: j.count,
+        pctOfMax: Math.round((j.bestKg / sp.kg[1]) * 100),
+        grade: trophyGrade(sp, j.bestKg),
+        rarity: sp.rarity,
+      };
+    })
+    .sort((a, b) => b.kg - a.kg)
+    .slice(0, limit);
+}
+export function hookMultiplier(grade) {
+  if (grade === 'PERFECT HOOK') return 1.25;
+  if (grade === 'HOOKED') return 1.10;
+  return 1;
+}
+// Open combo math: every multiplier that prices a landed fish, itemised.
+// landFish pays exactly comboBreakdown(...).total — the cover panel and the
+// caught card show these same lines, nothing hidden.
+export function comboBreakdown({ baseValue, streak = 0, marketMult = 1, hookGrade: grade = null, shoal = false }) {
+  const streakMult = streakMultiplier(streak);
+  const hookMult = hookMultiplier(grade);
+  const shoalMult = shoal ? 1.15 : 1;
+  const mult = streakMult * marketMult * hookMult * shoalMult;
+  const lines = [
+    { label: `BASE ${Math.round(baseValue)}c`, mult: 1 },
+    { label: `STREAK x${streak}`, mult: streakMult },
+  ];
+  if (marketMult !== 1) lines.push({ label: 'MARKET', mult: marketMult });
+  if (hookMult !== 1) lines.push({ label: grade === 'PERFECT HOOK' ? 'PERFECT HOOK' : 'HOOK', mult: hookMult });
+  if (shoalMult !== 1) lines.push({ label: 'SHOAL', mult: shoalMult });
+  return {
+    baseValue: Math.round(baseValue),
+    streakMult, marketMult, hookMult, shoalMult,
+    mult,
+    total: Math.round(baseValue * mult),
+    lines,
+    formula: `${Math.round(baseValue)}c x${streakMult.toFixed(2)} streak`
+      + (marketMult !== 1 ? ` x${marketMult.toFixed(2)} market` : '')
+      + (hookMult !== 1 ? ` x${hookMult.toFixed(2)} hook` : '')
+      + (shoalMult !== 1 ? ` x${shoalMult.toFixed(2)} shoal` : ''),
+  };
+}

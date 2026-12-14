@@ -3,10 +3,10 @@
 
 import { BAITS, SAVE_KEY, SPECIES, SPOTS } from './data.js';
 import {
-  DAY_SECONDS, advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality,
+  DAY_SECONDS, advanceRivals, biteDelay, bossPhase, buyTier, castDepth, castDistance, castQuality, comboBreakdown,
   clamp, contractProgress, contractsForDay, createFight, endDay, freshDayStats, freshLeague, gearPower, hookGrade, hookWindow,
   leaguePointsFor, leagueStandings, marketForDay, mulberry32, phaseAt, questDone, questForDay, recordCatch, restockBait, rollCatch,
-  rollSpecies, sanitizeSave, shoalState, spotById, stepFight, streakMultiplier, useBait, weatherForDay,
+  rollSpecies, sanitizeSave, shoalState, spotById, stepFight, useBait, weatherAt, weatherForecast,
 } from './logic.js';
 import { draw, H, W } from './render.js';
 import { setMuted, sfx } from './audio.js';
@@ -36,7 +36,7 @@ const G = {
   save: loadSave(),
   dayStats: freshDayStats(),
   dayT: 0.72, // start at dusk, the lantern hour
-  weather: weatherForDay(1, rng),
+  weather: weatherAt(1, 0.72),
   phase: phaseAt(0.72),
   quest: null,
   power: 0,
@@ -70,12 +70,14 @@ const G = {
   contracts: contractsForDay(),
   shoal: shoalState(0),
   brace: false,
+  hookGrade: null,
+  combo: null,
 };
 G.quest = questForDay(G.save.day);
 G.spotId = G.save.spotId || 'lantern-pier';
 G.rivals = freshLeague(G.save.day);
 G.market = marketForDay(G.save.day);
-G.weather = weatherForDay(G.save.day, mulberry32(G.save.day * 7919));
+G.weather = weatherAt(G.save.day, G.dayT);
 setMuted(G.save.muted);
 window.__emberwick = G;
 
@@ -102,7 +104,7 @@ function splash(x, y, n = 26, color = 'rgba(220,240,250,0.9)') {
 function startDay() {
   G.dayStats = freshDayStats();
   G.dayT = 0.04;
-  G.weather = weatherForDay(G.save.day, mulberry32(G.save.day * 7919 + 13));
+  G.weather = weatherAt(G.save.day, G.dayT);
   G.quest = questForDay(G.save.day);
 G.spotId = G.save.spotId || 'lantern-pier';
 G.rivals = freshLeague(G.save.day);
@@ -112,7 +114,8 @@ G.market = marketForDay(G.save.day);
   G.bobber.active = false;
   G.fishOn = null;
   G.fight = null;
-  say(`DAY ${G.save.day} — ${G.weather.label}. Quest: ${G.quest.label}`, 3.4);
+  const fc = weatherForecast(G.save.day, G.dayT, { spotId: G.spotId, baitPower: 1 });
+  say(`DAY ${G.save.day} — front: ${fc.map((f) => f.weather.label).join(' > ')}. Quest: ${G.quest.label}`, 3.6);
 }
 
 function finishDay() {
@@ -192,6 +195,7 @@ function hookFish() {
   sfx.hook();
   sfx.splash();
   const grade = hookGrade(G.biteAge || 0, sp);
+  G.hookGrade = grade;
   say(sp.rarity === 'legendary' ? `★ ${sp.name.toUpperCase()} — BOSS FISH! ★` : `${grade}! ${sp.name} on the line!`, 2.6);
   if (sp.rarity === 'legendary') sfx.legendary();
 }
@@ -201,14 +205,19 @@ function landFish() {
   G.streak += 1;
   G.dayStats.bestStreak = Math.max(G.dayStats.bestStreak || 0, G.streak);
   const marketMult = G.market.speciesId === sp.id ? G.market.mult : 1;
-  const finalValue = Math.round(G.fightValue * streakMultiplier(G.streak) * marketMult);
+  const combo = comboBreakdown({
+    baseValue: G.fightValue, streak: G.streak, marketMult,
+    hookGrade: G.hookGrade, shoal: G.shoal.active,
+  });
+  G.combo = combo;
+  const finalValue = combo.total;
   const caught = { kg: G.fightKg, value: finalValue };
   const pts = leaguePointsFor(sp, caught.kg, finalValue);
   G.save.leaguePts += pts;
   advanceRivals(G.rivals, rng, finalValue);
   G.lastLeaguePts = pts;
-  const { isNew } = recordCatch(G.save, G.dayStats, sp, caught);
-  G.caughtCard = { sp, kg: caught.kg, value: caught.value, isNew, grade: `LANDED!  streak ×${G.streak}  •  +${pts} league pts` };
+  const { isNew, isPersonalBest } = recordCatch(G.save, G.dayStats, sp, caught);
+  G.caughtCard = { sp, kg: caught.kg, value: caught.value, isNew, isPersonalBest, combo, grade: `LANDED!  streak ×${G.streak}  •  +${pts} league pts` };
   G.screen = 'caught';
   G.bobber.active = false;
   splash(430, 520, 46, 'rgba(255,215,107,0.95)');
@@ -379,6 +388,12 @@ function update(dt) {
   if (active && !shot) {
     G.dayT += dt / DAY_SECONDS;
     G.phase = phaseAt(G.dayT);
+    const frontWeather = weatherAt(G.save.day, G.dayT);
+    if (frontWeather.id !== G.weather.id) {
+      G.weather = frontWeather;
+      say(`WEATHER FRONT — ${frontWeather.label} rolls in. Check the odds strip!`, 2.6);
+      sfx.ui();
+    }
     if (G.dayT >= 1) { finishDay(); return; }
   }
 
@@ -429,12 +444,15 @@ function stageShot(name) {
   G.save.day = 4;
   G.dayT = 0.76;
   G.phase = phaseAt(G.dayT);
-  G.weather = { id: 'ember', label: 'EMBER WIND', icon: '✦' };
+  G.weather = weatherAt(4, G.dayT); // day-4 dusk front is ember wind
   G.quest = questForDay(8); // legendary quest, matches cover
   const journalIds = ['pond-perch', 'silver-dace', 'mud-carp', 'ember-minnow', 'willow-roach',
     'lantern-trout', 'mist-eel', 'copper-bream', 'dusk-char', 'glass-koi', 'gilded-perch',
     'ember-salmon', 'phoenix-trout', 'old-emberwick'];
-  journalIds.forEach((id, i) => { G.save.journal[id] = { count: 2 + (i % 5), bestKg: 1 + i * 0.4 }; });
+  const bestKg = { 'old-emberwick': 16.9, 'phoenix-trout': 7.4, 'ember-salmon': 5.6, 'glass-koi': 3.9, 'gilded-perch': 2.7 };
+  journalIds.forEach((id, i) => {
+    G.save.journal[id] = { count: 2 + (i % 5), bestKg: bestKg[id] ?? (0.6 + i * 0.22) };
+  });
   G.dayStats = freshDayStats();
   const logEntries = [
     ['dusk-char', 1.6, 58], ['lantern-trout', 2.1, 74], ['glass-koi', 3.4, 168],
@@ -473,6 +491,7 @@ function stageShot(name) {
     G.fight.stamina = 0.52; // boss phase 2
     G.fight.surge = 0.8;
     G.reeling = true;
+    G.hookGrade = 'PERFECT HOOK';
     G.lean = 1;
     G.t = 4.62; // leap apex
   } else if (name === 'league') {

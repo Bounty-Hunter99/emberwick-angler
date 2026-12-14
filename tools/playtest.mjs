@@ -85,13 +85,17 @@ const shots = [
   ['4-journal.jpg', 'journal'],
 ];
 for (const [name, scene] of shots) {
-  await goto(`${BASE}/?shot=${scene}`);
-  for (let i = 0; i < 40; i++) {
-    const ready = await evaluate('Boolean(window.__emberwick)').catch(() => false);
-    if (ready) break;
-    await sleep(250);
+  let ready = false;
+  for (let attempt = 0; attempt < 4 && !ready; attempt++) {
+    await goto(`${BASE}/?shot=${scene}`);
+    for (let i = 0; i < 40; i++) {
+      ready = await evaluate('Boolean(window.__emberwick)').catch(() => false);
+      if (ready) break;
+      await sleep(250);
+    }
   }
-  await sleep(300);
+  if (!ready) throw new Error(`shot ${scene} never became ready`);
+  await sleep(450);
   const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 82 });
   writeFileSync(SHOT_DIR + name, Buffer.from(shot.result.data, 'base64'));
   console.log(name, statSync(SHOT_DIR + name).size, 'bytes');
@@ -113,7 +117,7 @@ let afterFight = { screen: 'idle', caught: 0, worth: 0, total: 0 };
 for (let attempt = 0; attempt < 3 && afterFight.caught < 1; attempt++) {
   await keyDown('Space', ' ');
   chargePower = 0;
-  for (let i = 0; i < 24 && chargePower < 0.72; i++) {
+  for (let i = 0; i < 24 && chargePower < 0.52; i++) {
     await sleep(200);
     chargePower = await evaluate('window.__emberwick.power');
   }
@@ -136,7 +140,7 @@ for (let attempt = 0; attempt < 3 && afterFight.caught < 1; attempt++) {
     const f = await evaluate('({t: __emberwick.fight.tension, lim: __emberwick.fight.limit, surge: __emberwick.fight.surge, dir: __emberwick.fight.dir, dist: __emberwick.fight.distance})');
     await tap(f.dir < 0 ? 'ArrowLeft' : 'ArrowRight', f.dir < 0 ? 'ArrowLeft' : 'ArrowRight');
     if (f.surge > 0) await tap('KeyF', 'f');
-    if (f.t < f.lim * 0.55 && f.surge <= 0) {
+    if (f.t < f.lim * 0.40 && f.surge <= 0) {
       await keyDown('Space', ' ');
       await sleep(220);
       await keyUp('Space', ' ');
